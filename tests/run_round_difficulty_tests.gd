@@ -14,6 +14,7 @@ func _initialize() -> void:
 		_test_default_seed_behavior,
 		_test_certified_fallback,
 		_test_constructive_fallback_survives_rating_budget,
+		_test_lite_tray_sampling,
 	]:
 		_tests += 1
 		test.call()
@@ -146,6 +147,34 @@ func _test_constructive_fallback_survives_rating_budget() -> void:
 	_expect(not generator.last_diagnostics["solution_count_exact"], "an unknown count is never labeled unique")
 	_expect_equal(generator.last_solution.size(), 3, "the uncapped witness is retained despite an unknown difficulty count")
 	_expect(generator.has_any_solution(board, result), "a rating cutoff cannot make a playable group fail generation")
+
+func _test_lite_tray_sampling() -> void:
+	var config := GameRulesConfig.new()
+	config.lite_tray_sampling = true
+	config.dead_tray_replace_count = 2
+	config.late_pool_score = 100
+	config.late_remove_shape_ids = PackedStringArray(["line3"])
+	config.late_weight_bias = 1.5
+	var generator := RoundGenerator.new(5, config)
+	var board := BoardRules.new(8)
+	var tray := generator.generate_tray(board, 150)
+	_expect_equal(tray.size(), 3, "lite sampling keeps the tray count")
+	var saw_removed := false
+	for piece in tray:
+		if piece.shape_id == "line3":
+			saw_removed = true
+	_expect(not saw_removed, "late tier drops configured easy shapes")
+	_expect(bool(generator.last_diagnostics.get("tray_playable", false)), "an empty board lite tray stays playable")
+	_expect_equal(generator.last_diagnostics.get("dead_replacements", -1), 0, "no replacement fires when the draw is already playable")
+	var dead := BoardRules.new(8)
+	dead.fill_all(1)
+	var dead_tray := generator.generate_tray(dead, 150)
+	_expect_equal(dead_tray.size(), 3, "a dead board still returns the drawn tray")
+	_expect(not bool(generator.last_diagnostics.get("tray_playable", true)), "dead tray is reported unplayable")
+	_expect_equal(generator.last_diagnostics.get("dead_replacements", -1), 2, "dead tray spends the replacement budget")
+	var certified := RoundGenerator.new(9)
+	var certified_tray := certified.generate_tray(BoardRules.new(8))
+	_expect(certified.has_any_solution(BoardRules.new(8), certified_tray), "default config still certifies the whole tray")
 
 func _single_cell() -> PieceData:
 	return PieceData.new(Vector2i.ZERO, [Vector2i.ZERO], "single")

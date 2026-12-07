@@ -244,6 +244,10 @@ func place_piece(piece_index: int, origin: Vector2i, color_id: int = 0) -> Dicti
 		round_refilled = not remaining_pieces.is_empty()
 		if remaining_pieces.is_empty():
 			status = Status.GAME_OVER
+		elif not has_legal_move_for_any_remaining_piece():
+			# Lite-style draws may hand over a fully dead tray once the board is
+			# nearly full; there is no legal action left, so the round ends now.
+			status = Status.GAME_OVER
 	elif _uses_tutorial_supplier():
 		# After a player's different choice, certify the whole remaining tray,
 		# not just one currently legal move. Only replace it when that path died.
@@ -377,7 +381,12 @@ func _uses_opening_supplier() -> bool:
 
 func _fill_regular_tray() -> void:
 	if not _uses_opening_supplier():
-		remaining_pieces = generator.generate_solvable_round(board)
+		# Adventure levels keep the certified three-piece solution guarantee;
+		# classic/free follow the source game's pool sampling instead.
+		if mode == "adventure":
+			remaining_pieces = generator.generate_solvable_round(board, [], scoring.score)
+		else:
+			remaining_pieces = generator.generate_tray(board, scoring.score)
 		generation_diagnostics = generator.last_diagnostics.duplicate(true)
 		generation_diagnostics["round"] = round_index
 		generator.last_diagnostics = generation_diagnostics.duplicate(true)

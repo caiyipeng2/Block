@@ -136,7 +136,7 @@ func _run_tests() -> void:
 	if shipped_rules != null:
 		_assert_equal(shipped_rules.board_size, 8, "资源棋盘保持 8x8")
 		_assert_equal(shipped_rules.tray_count, 3, "资源每轮三块")
-		_assert_equal(shipped_rules.shape_pool.size(), 5, "资源保持五种固定方向形状")
+		_assert_equal(shipped_rules.shape_pool.size(), 15, "资源保持十五种固定方向形状")
 	_assert_true(generator.has_any_solution(BoardRules.new(8), []), "空方块组保持可解恒等语义")
 
 	var order_board := BoardRules.new(3)

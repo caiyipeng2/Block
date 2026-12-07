@@ -201,5 +201,9 @@
 - `scripts/audio/feedback_audio.gd`：新增合成音 `combo`（双音铃）与 `fail`（下行低鸣）；`play_praise(tier, combo)` 随赞语等级与连击升调。
 - 回归：audio / rules / ui / terminal / mode-state / clear-color 六套 Godot 无头测试通过。
 
-### P2 发牌流水线（待实现）
-见第 6 节 P2 清单：块池层+排序+兜底层三件套、随机无死亡替换（2–3 块）、分数段 DDA（1500/3000）、形状池扩展。
+### P2 发牌系统（2026-12-07 实现，待验收）
+- 发牌语义对齐竞品：经典/自由模式改为池式抽牌（`lite_tray_sampling`），不再强制整组三块可解；三块全无落点时按 `dead_tray_replace_count=2` 替换死块重抽，替换后仍全无落点才 Game Over（`game_state.gd` 补盘后新增死组判定）。
+- 分数段 DDA：`late_pool_score=3000` 起移除简单形状（line3/step3/square4），并按 `late_weight_bias=1.6` 加权偏向大块（对应竞品的 removeBlockArr/权重刷新）。
+- 形状池 5→15 种（3–5 格固定方向）；开局 1500 分内开屏辅助限定 `opening_shape_ids` 小池，保持有界搜索。
+- 冒险/收集模式保留认证可解路径。
+- 回归：19 套 Godot 无头测试全部通过。

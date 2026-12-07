@@ -15,7 +15,27 @@ var _budget_exhausted := false
 func _init(config: GameRulesConfig, initial_seed: int = 0) -> void:
 	_config = config
 	_rng.seed = initial_seed
+	var allowed := {}
+	for identifier in config.opening_shape_ids:
+		allowed[str(identifier)] = true
+	var candidates: Array = []
 	for definition in config.shape_pool:
+		if allowed.is_empty():
+			candidates.append(definition)
+			continue
+		var shape_id := ""
+		if definition is ShapeDefinition:
+			shape_id = definition.shape_id
+		elif definition is PieceData:
+			shape_id = definition.shape_id
+		elif definition is Dictionary:
+			shape_id = str(definition.get("shape_id", ""))
+		if not allowed.has(shape_id) or shape_id == "":
+			continue
+		candidates.append(definition)
+	if candidates.is_empty():
+		candidates = config.shape_pool
+	for definition in candidates:
 		var piece: PieceData = null
 		if definition is ShapeDefinition:
 			piece = definition.to_piece()

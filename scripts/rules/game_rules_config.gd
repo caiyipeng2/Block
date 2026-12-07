@@ -11,6 +11,26 @@ extends Resource
 @export_range(0.0, 5.0, 0.1) var multiline_bonus_step: float = 0.5
 @export_range(0, 1000, 1) var generation_attempts: int = 100
 @export var shape_pool: Array = []
+## Score at which the late pool (pruned ids + larger-piece bias) activates.
+## Zero keeps every score on the ordinary pool.
+@export_range(0, 100000, 1) var late_pool_score: int = 0
+## Shape ids removed once late_pool_score is reached, mirroring the source
+## game's late-game "remove the easy pieces" pool filter.
+@export var late_remove_shape_ids: PackedStringArray = PackedStringArray()
+## Multiplier per extra cell when sampling the late pool; 1.0 disables bias.
+@export_range(1.0, 4.0, 0.1) var late_weight_bias: float = 1.0
+## How many remaining pieces may be rerolled when a partial tray goes dead.
+## Zero keeps the classic instant-failure rule.
+@export_range(0, 3, 1) var dead_tray_replace_count: int = 0
+## Classic/free draws follow the source game: sample the pool directly and
+## only reroll pieces when the whole tray is dead, instead of certifying a
+## complete three-piece solution. Adventure/collection keep certification.
+@export var lite_tray_sampling: bool = false
+## Shapes the opening assist may use before opening_score_limit. Empty means
+## the whole pool. Keeping this small preserves the bounded beam search.
+@export var opening_shape_ids: PackedStringArray = PackedStringArray(
+	["line3", "step3", "square4", "tee4", "corner5"]
+)
 
 @export var palette: PackedColorArray = PackedColorArray([
 	Color("#ff8b26"),
@@ -37,12 +57,25 @@ func _init() -> void:
 		shape_pool = _default_shape_definitions()
 
 func _default_shape_definitions() -> Array:
+	# 15 fixed-orientation shapes across 3-5 cells: three triominoes, eight
+	# tetrominoes, four pentominoes. Orientation matters because MVP pieces
+	# never rotate, so mirrored/rotated variants are distinct draws.
 	return [
 		_shape("line3", [Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0)]),
 		_shape("step3", [Vector2i(0, 0), Vector2i(0, 1), Vector2i(1, 1)]),
+		_shape("line3v", [Vector2i(0, 0), Vector2i(0, 1), Vector2i(0, 2)]),
 		_shape("square4", [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]),
 		_shape("tee4", [Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(1, 1)]),
-		_shape("corner5", [Vector2i(0, 0), Vector2i(0, 1), Vector2i(0, 2), Vector2i(1, 2), Vector2i(2, 2)])
+		_shape("line4", [Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0)]),
+		_shape("line4v", [Vector2i(0, 0), Vector2i(0, 1), Vector2i(0, 2), Vector2i(0, 3)]),
+		_shape("l4", [Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(0, 1)]),
+		_shape("j4", [Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(2, 1)]),
+		_shape("s4", [Vector2i(1, 0), Vector2i(2, 0), Vector2i(0, 1), Vector2i(1, 1)]),
+		_shape("z4", [Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(2, 1)]),
+		_shape("corner5", [Vector2i(0, 0), Vector2i(0, 1), Vector2i(0, 2), Vector2i(1, 2), Vector2i(2, 2)]),
+		_shape("line5", [Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0), Vector2i(4, 0)]),
+		_shape("plus5", [Vector2i(0, 1), Vector2i(1, 1), Vector2i(2, 1), Vector2i(1, 0), Vector2i(1, 2)]),
+		_shape("p5", [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(0, 2)]),
 	]
 
 func _shape(identifier: String, local_cells: Array) -> ShapeDefinition:

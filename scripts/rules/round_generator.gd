@@ -31,7 +31,116 @@ func _init(initial_seed: int = 0, config: GameRulesConfig = null) -> void:
 	max_attempts = max(0, rules_config.generation_attempts)
 	_shape_pool = _build_shape_pool(rules_config)
 
-func generate_solvable_round(board: BoardRules, certified_fallback: Array[PieceData] = []) -> Array[PieceData]:
+## Unified tray entry: classic/free modes use the pool sampler that mirrors the
+## source game; everything else keeps the certified solvable generator.
+func generate_tray(board: BoardRules, difficulty_score: int = 0) -> Array[PieceData]:
+	if rules_config.lite_tray_sampling:
+		return generate_lite_round(board, difficulty_score)
+	return generate_solvable_round(board, [], difficulty_score)
+
+## Direct pool sampling (Block Blast Lite semantics): draw tray_count pieces
+## from the (score-filtered, optionally weighted) pool. A tray whose pieces all
+## lack legal origins is rerolled per piece, up to dead_tray_replace_count
+## replacements. A tray can stay unplayable on a nearly full board; callers
+## end the round instead of pretending the draw is always solvable.
+func generate_lite_round(board: BoardRules, difficulty_score: int = 0) -> Array[PieceData]:
+	last_solution = []
+	_warning_emitted = false
+	_round_nodes = 0
+	_search_nodes = 0
+	_fallback_nodes = 0
+	_duplicate_candidates = 0
+	_sampled_candidates = 0
+	_random_sampled_candidates = 0
+	_last_rating = {}
+	_last_initial_origins = 0
+	var started_usec := Time.get_ticks_usec()
+	var tray_count: int = maxi(0, rules_config.tray_count)
+	var pool := _pool_for_score(difficulty_score)
+	if board == null or tray_count <= 0 or pool.is_empty():
+		last_diagnostics = _diagnostics(0, false, "invalid_config", started_usec)
+		_log_generation_issue("RoundGenerator could not generate a round: invalid board, tray count, or shape pool.")
+		_round_counter += 1
+		return []
+	var weights := _weights_for_pool(pool, difficulty_score)
+	var tray: Array[PieceData] = []
+	for _index in range(tray_count):
+		tray.append(_pick_piece(pool, weights).duplicate_piece())
+	var replacements := 0
+	var replace_limit := clampi(rules_config.dead_tray_replace_count, 0, tray_count)
+	while replacements < replace_limit and not _tray_has_legal_move(board, tray):
+		for index in range(tray.size()):
+			if replacements >= replace_limit:
+				break
+			if not board.get_legal_origins(tray[index]).is_empty():
+				continue
+			tray[index] = _pick_piece(pool, weights).duplicate_piece()
+			replacements += 1
+			if _tray_has_legal_move(board, tray):
+				break
+	var playable := _tray_has_legal_move(board, tray)
+	last_diagnostics = _diagnostics(1, false, "lite_tray", started_usec)
+	last_diagnostics["lite_tray"] = true
+	last_diagnostics["pool_size"] = pool.size()
+	last_diagnostics["late_tier"] = rules_config.late_pool_score > 0 and difficulty_score >= rules_config.late_pool_score
+	last_diagnostics["dead_replacements"] = replacements
+	last_diagnostics["tray_playable"] = playable
+	_round_counter += 1
+	if not playable:
+		_log_generation_issue("RoundGenerator drew a dead tray for the current board.")
+	return tray
+
+func _tray_has_legal_move(board: BoardRules, tray: Array[PieceData]) -> bool:
+	for piece in tray:
+		if not board.get_legal_origins(piece).is_empty():
+			return true
+	return false
+
+## Late-tier pool filter: drop configured easy ids once the score threshold is
+## crossed, mirroring the source game's removeBlockArr pools.
+func _pool_for_score(score: int) -> Array[PieceData]:
+	if rules_config.late_pool_score <= 0 or score < rules_config.late_pool_score:
+		return _shape_pool
+	var removed := rules_config.late_remove_shape_ids
+	if removed.is_empty():
+		return _shape_pool
+	var pruned: Array[PieceData] = []
+	for piece in _shape_pool:
+		if not removed.has(piece.shape_id):
+			pruned.append(piece)
+	if pruned.size() < maxi(1, rules_config.tray_count):
+		return _shape_pool
+	return pruned
+
+## Empty weights keep the legacy uniform draw. Late tiers bias towards larger
+## pieces by raising the bias to the number of cells above the pool minimum.
+func _weights_for_pool(pool: Array[PieceData], score: int) -> Array[float]:
+	var weights: Array[float] = []
+	var late := rules_config.late_pool_score > 0 and score >= rules_config.late_pool_score
+	var bias := rules_config.late_weight_bias if late else 1.0
+	if bias <= 1.0:
+		return weights
+	var minimum_cells := 99
+	for piece in pool:
+		minimum_cells = mini(minimum_cells, piece.cells.size())
+	for piece in pool:
+		weights.append(pow(bias, float(piece.cells.size() - minimum_cells)))
+	return weights
+
+func _pick_piece(pool: Array[PieceData], weights: Array[float]) -> PieceData:
+	if weights.is_empty():
+		return pool[_rng.randi_range(0, pool.size() - 1)]
+	var total := 0.0
+	for weight in weights:
+		total += weight
+	var roll := _rng.randf() * total
+	for index in range(pool.size()):
+		roll -= weights[index]
+		if roll <= 0.0:
+			return pool[index]
+	return pool[pool.size() - 1]
+
+func generate_solvable_round(board: BoardRules, certified_fallback: Array[PieceData] = [], difficulty_score: int = 0) -> Array[PieceData]:
 	last_solution = []
 	_warning_emitted = false
 	_round_nodes = 0
