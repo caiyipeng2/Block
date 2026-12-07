@@ -125,6 +125,7 @@ func _ready() -> void:
 	move_feedback.impact_requested.connect(_request_final_impact)
 	move_feedback.target_arrived.connect(_on_target_arrived)
 	move_feedback.collections_settled.connect(_on_collections_settled)
+	move_feedback.praise_requested.connect(_on_praise_requested)
 	gameplay_ui = GameplayControlsScript.new()
 	gameplay_ui.name = "GameplayControls"
 	gameplay_ui.z_index = 10
@@ -530,6 +531,7 @@ func _try_show_game_over() -> void:
 	if exiting or game == null or screen != "game" or not game.is_game_over() or _result_feedback_pending():
 		return
 	move_feedback.reset_move()
+	_play_feedback("fail")
 	screen = "game_over"
 	paused = false
 	_refresh_controls()
@@ -906,6 +908,10 @@ func _show_menu() -> void:
 func _play_feedback(kind: String) -> void:
 	if feedback_audio != null:
 		feedback_audio.play_feedback(kind)
+
+func _on_praise_requested(tier: int, combo: int, line_count: int) -> void:
+	if feedback_audio != null:
+		feedback_audio.play_praise(tier, combo)
 
 func _preview_sound() -> void:
 	if bool(save_data.get("sound_enabled", false)):
@@ -1793,6 +1799,38 @@ func _draw_tray() -> void:
 			var p := origin + Vector2(local_cell.x, local_cell.y) * cell
 			var r := Art.grid_cell_rect(p, cell, _tray_cell_inset())
 			_draw_piece_cell(piece, local_cell, r)
+	if not input_locked and not paused and game != null:
+		_draw_dead_piece_hints(pieces)
+
+## A tray piece with no legal landing pulses red so a blocked tray reads at a
+## glance before the player starts dragging it.
+func _draw_dead_piece_hints(pieces: Array[PieceData]) -> void:
+	var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.006)
+	for index in range(maxi(1, rules_config.tray_count)):
+		if index >= pieces.size():
+			continue
+		var piece: PieceData = pieces[index]
+		if piece == null or piece.cells.is_empty():
+			continue
+		if index == dragging_index or piece.get_instance_id() == rebound_piece_id:
+			continue
+		if _piece_has_placement(piece):
+			continue
+		var slot := _tray_slot_rect(index)
+		if slot.size.x <= 0.0:
+			continue
+		var frame := Rect2(slot.position, slot.size).grow(-1.0)
+		draw_rect(frame, Color(1.0, 0.30, 0.26, 0.08 + 0.10 * pulse), true)
+		draw_rect(frame, Color(1.0, 0.42, 0.34, 0.35 + 0.45 * pulse), false, 2.0)
+
+func _piece_has_placement(piece: PieceData) -> bool:
+	if game == null:
+		return true
+	for y in range(game.board.size):
+		for x in range(game.board.size):
+			if game.board.can_place(piece, Vector2i(x, y)):
+				return true
+	return false
 
 func _draw_piece_cell(piece: PieceData, local_cell: Vector2i, rect: Rect2, opacity: float = 1.0, clear_color: Variant = null) -> void:
 	var marked := piece.targets.has(local_cell)

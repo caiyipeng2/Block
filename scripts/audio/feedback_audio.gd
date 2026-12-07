@@ -19,7 +19,7 @@ var _resume_music_after_ad := false
 
 func _ready() -> void:
 	if _sound_streams.is_empty():
-		for kind: String in ["click", "place", "clear", "invalid"]:
+		for kind: String in ["click", "place", "clear", "invalid", "combo", "fail"]:
 			_sound_streams[kind] = _make_feedback(kind)
 	if _music_stream == null:
 		_music_stream = _make_music()
@@ -52,6 +52,11 @@ func play_clear_reward(combo: int, line_count: int) -> void:
 	# or carrying the raised pitch into clicks, placement, or adventure audio.
 	var semitones := minf(float(maxi(combo - 1, 0)) * 0.45 + float(maxi(line_count - 1, 0)) * 0.70, 4.0)
 	_play_sound("clear", pow(2.0, semitones / 12.0))
+
+func play_praise(tier: int, combo: int) -> void:
+	# A short bell rides above the clear reward; pitch climbs with tier and streak.
+	var semitones := float(maxi(tier, 0)) * 1.5 + minf(float(maxi(combo - 2, 0)) * 0.30, 2.0)
+	_play_sound("combo", pow(2.0, semitones / 12.0))
 
 func set_ad_pause(paused: bool) -> void:
 	if paused == _ad_paused or music_player == null or sound_player == null:
@@ -98,6 +103,14 @@ func _make_feedback(kind: String) -> AudioStreamWAV:
 			duration = 0.13
 			start_frequency = 185.0
 			end_frequency = 115.0
+		"combo":
+			duration = 0.26
+			start_frequency = 783.99
+			end_frequency = 1046.5
+		"fail":
+			duration = 0.34
+			start_frequency = 196.0
+			end_frequency = 98.0
 	var frame_count := int(duration * SAMPLE_RATE)
 	var pcm := PackedByteArray()
 	pcm.resize(frame_count * 2)
@@ -112,6 +125,11 @@ func _make_feedback(kind: String) -> AudioStreamWAV:
 			frequency = [523.25, 659.25, 783.99][note_index]
 			var note_time := fmod(time, 0.11)
 			envelope = minf(1.0, note_time / 0.006) * maxf(0.0, 1.0 - note_time / 0.11)
+		if kind == "combo":
+			var combo_index := mini(int(time / 0.09), 1)
+			frequency = [783.99, 1046.5][combo_index]
+			var combo_time := fmod(time, 0.09)
+			envelope = minf(1.0, combo_time / 0.006) * maxf(0.0, 1.0 - combo_time / 0.14)
 		phase += TAU * frequency / SAMPLE_RATE
 		var sample := sin(phase) * envelope * 0.24
 		pcm.encode_s16(frame * 2, int(sample * 32767.0))

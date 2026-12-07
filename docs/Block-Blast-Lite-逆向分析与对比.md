@@ -1,0 +1,205 @@
+# Block Blast Lite 逆向分析与对比报告
+
+- 分析日期：2026-12-07
+- 目标包：`Block Blast Lite v1.1.5 (versionCode 1150)`，开发者 HungryStudio，包名 `com.blockblast.lite`
+- 来源：Google Play 官方分片（base 102MB + arm64-v8a/en/xxhdpi/gamedatalib 四个 split，已通过 Play 匿名分发接口下载并校验 SHA1）
+- 本地取证目录（不入库）：`C:\Users\EDY\Downloads\bb_lite_unpack\`
+
+> 结论先行：这是 **Cocos Creator 2.4 原生工程**（非 Unity）。资源与脚本整体被自定义 `HEK` 格式加密，引擎库叠加商用加固壳，**静态解包引擎/贴图/主配表不可行**；但其发牌/难度算法库 `libtask.so` 未加壳未 strip，**绝大部分玩法数值与算法配置已完整还原**（126 份流水线模板、165 个算法组件、42 种块形状 ID 池、按分数/章节的难度触发条件）。美术/音频直接复制存在版权风险，建议以「参数与时序复刻」方式落地。
+
+---
+
+## 1. 包体与引擎结构
+
+| 项 | 值 |
+|---|---|
+| 引擎 | Cocos Creator 2.4 原生（`org.cocos2dx.javascript.AppActivity`，jsb-adapter、hot-update manifest 结构） |
+| 资源组织 | `assets/assets/` 下 15 个 bundle：main、resources、class、mainTraits、mergeBlocks + 9 个 `*Trait` 特性包 |
+| 脚本 | `assets/main/index.*.js`、`assets/src/settings.*.js` 等，全部 HEK 加密 |
+| 防护 | HEK 加密（js/json/png/pkm），`libcocos2djs.so` 24MB 代码段被壳加密（section 名打乱为 `.note.gnu.*`、init_array 置零后由 RELATIVE 重定位补回、含 NIS 类安全库 `libnesec/libpglarmor`） |
+| 明文可取 | 47 个 `.ogg` 音频；`ecpmconfig/`、`corridormapconfig/` 广告配置；`libtask.so`（算法库，3662 个函数符号，含中文组件名与 JSON 配置） |
+
+### 静态脱壳尝试结论（已执行）
+- 加密段熵 ≈ 8.0；全文件仅 1 处 zstd 帧魔数且无法解压，无有效 gzip/xz/lz4 帧，直接解压/识别格式不可行。
+- `libcocos2djs.so` 的 8 个 init 函数（由 `R_AARCH64_RELATIVE` 在加载时写回 init_array，地址 0x18c1784/0x18c1c54/0x18a5cc8/0x18a6534/0x18a6c2c/0x1844f6c/0x188eaf4/0x189c820）经反汇编确认：构建 libc 导入跳板表（104 项）等运行时支撑，解密主体在其私有运行时内；导入表含 `mmap/mprotect/dlopen/dlsym` 与 `ZSTD_trace_*`。
+- **静态路线到此为止**；如需引擎/贴图，需在设备上做运行时 dump（frida，待手机空闲）或验证 x86_64 分片后在 PC 模拟器上执行。
+
+---
+
+## 2. 发牌 / 难度算法（核心价值，来自 `libtask.so`）
+
+### 2.1 六层发牌流水线
+
+内嵌 JSON（`main = 900400001`），共 **126 份模板、37 种结构签名**。层级：
+
+```
+预处理层(500003) → 块池层(500004) → 选块层(500005) → 兜底层(500006) → 位置层(500007) → 打印层(500008)
+```
+
+每层挂载若干「执行特性」组件（600009–600033），组件再映射到一个 `logicCompId` 算法与可选触发条件。模板数量分布（按结构签名）：32/19/11/6/5/5/3/3/3/3/3/2/2/2/2/2/2/2/1×19 —— 即**少数基础流水线 + 大量参数/条件变体**，整体随进度逐层加挂（块池层最多叠加 9 级、选块层最多 3 组、并出现兜底层/位置层）。
+
+### 2.2 块池体系（形状 ID 1–42）
+
+- 全量形状编号 1–42（`连续块池 startBlockId..endBlockId`，取值组合 1/2/8 → 31/42）。
+- **定向小池**（新手/简单阶段），如 `blocks=[1,2,3,4,5,6,9,15,27,28]`（10 种）、`[11,13,22,12,24,21,23,14,16,18,19]`（11 种）。
+- **移除集合**：`removeBlockArr=[1,6,27,28,15,3,2,5,4,37,38,39,40,41]` + `refreshWeight=true`（中后期剔除简单块并刷新权重）。
+- 块池排序 `sort = 0/1/2`；`将块池放入块池组 needFilter/needAdd`；连续块池构建多级供块器。
+
+### 2.3 算法组件库（165 个，含中文语义）
+
+| 类别 | 组件 | 关键参数 |
+|---|---|---|
+| 块池 | 连续块池、块池排序、将块池放入块池组、移除集合 | start/end 1–42、sort 0–2、needFilter/needAdd |
+| 选块（难题注入） | 死亡难题 / 简单难题 / 困难难题 / 极端难题 / 直觉难题 | stateless 集合：简单 `[2,6,7,10,15,24,26,28,115,129]`、困难 `[11,12,13,14,132]`、极端 `[19,20,116]`、直觉 `[3,117,118,119]` |
+| 防死局 | 随机无死亡 / 随机无死 | `replaceCount=2/3`（最多替换 2–3 个候选块）、`algoType=1–4`、stateless `[36,52,53,55,59,69,113]` |
+| 修正 | 熵增3 / 熵增4 / 子母熵增3 | stateless 3 / 124 / 1，bit 开关 |
+| 修正 | 聚拢算法、清盘算法plus、多消算法 | noDie、stateless `[42]` / `[5,138]` / `[27,30–33,47,56,133]` |
+| 修正 | 限制高combo算法 | 22 个 stateless + `statelessIdDowngrade` 降级参数 |
+| 修正 | 个性化参数化填空算法-限制熵减版 | stateless `[35,41,54,122,127]` |
+| 修正 | 大面积填空、快速填空、随机填空、填空消除、滞留清除填空、全组合填空消除 | `index`/`blockGroup`/`clearState`、`ratios=[4,2,1]`、`remainNum=5`、`empty=40` |
+| 终止 | 终止刷分（StopRefreshScore） | stateless `[60,123]` + 降级 |
+| 复活 | 复活、复活算法 | stateless `[4]` / `[58,130]` / `[2]` |
+| 位置 | 位置(namePos) | `pos = 0/1/2` |
+
+### 2.4 动态难度（DDA）触发条件
+
+条件组件 `1000500013/15/17/22/24`：
+
+| 字段 | 取值 |
+|---|---|
+| highScore | 0 / 3000 |
+| score | 2000 |
+| chapterNum | 12 |
+| clearState | 0/1 |
+
+即：最高分跨过 3000、单局分达到 2000、章节 12 之后，才在块池/选块/兜底层挂载「死亡难题/困难难题/限制高 combo」等组件——**前期小池+简单针，后期逐步上强度**。
+
+### 2.5 原生判定与评估函数（复刻依据）
+
+- 棋盘：`BaseBoard::canPutBlockNew / getCanPutIds / canClearRowCols / convertToBinaryBoard / convertToDecimalBoard`（BaseBoard 共 70 个方法）。
+- 评估：`AlgoBin::GetDeathRate`（死局率）、`getMinGameEdgeNum(WithClear)`（边缘最小空位）、`getClearPutAndNoPut`、`checkPutIdArrInBlocks`、`canPutBlockWithShape`；`getPuzzlePieceKey / Puzzle::getStatelessKey / FixedRandomUtil::shuffle`（确定性种子）。
+- 选块算法族：`selectBlockHardHardIOS / selectBlockHardTwice / selectBlockHardLevel4 / selectBlockLessEdgeAndClear / selectBlockLessEqualEdgeAndClear(AndPos) / selectBlockCrossClearHard / selectBlockFillEdge / selectBlockNewClearBoard / AlgoSelectBlockAvoidClearBoard / AlgoSelectBlockStopRefreshScoreIOS …`
+- 注册表：`Puzzle::registerStateless(string, id, fn)` + `runStatelessFunc<StatelessType>`，初始化调用点 0x26bac8 / 0x272944。
+
+### 2.6 功能开关（Trait 包名直接暴露）
+
+- `FirstEightGamesFixedBoardTrait`：前 8 局固定棋盘（新手保底）
+- `HighWeightBoardAroundBlinkTrait`：高权重棋子可落区域四周闪烁
+- `ComboButterflyBorderEffectTrait`：连击蝴蝶/彩带边框特效
+- `ShowSSSWhenSkinChangeTrait`：换肤 SSS 演出
+- `NoBannerAdNewUserByDaysTrait`：新用户 N 天免 banner
+- `NewBottomOfferTrait`：底部运营 offer 位
+- `AddUploadPicDrawCallV2Trait`：上传照片生成皮肤
+
+---
+
+## 3. 数值与配表
+
+### 3.1 可直接读出的数值（来自 126 份模板）
+
+- 池区间：startBlockId ∈ {1,2,8}，endBlockId ∈ {31,42}
+- 防死局替换：replaceCount ∈ {2,3}
+- 多消权重比：`ratios=[4,2,1]`；`remainNum=5`
+- DDA 阈值：highScore 0/3000、score 2000、chapterNum 12
+- 随机填空空盘阈值：`empty=40`
+- 七连形状组合表：`g_arr1X7FillShapeCom / g_arr7X1FillShapeCom`（各 144B）、`g_arrFillCountCom`（1792B）、`g_arrSameFillCountShape`（320B）
+
+### 3.2 广告变现配置（明文）
+
+- `ecpmconfig/ecpm_config_<国家>.json`：23 个国家，按 AB 桶（bx####）分 `is`（插屏）与 `rv`（激励）eCPM，键为用户天龄档（1/2/5/17/73/100/100+），eCPM 随天龄递减（例：AU bx5724 rv 首日 $12.0 → 100+ 日 $5.5）。
+- `corridormapconfig/corridor_factor_*.json`：按国家组（US / AU-CA-GB-JP-KR-NZ / BR…）+ AB 组 + adway 编号的「广告走廊」（连续插屏节奏）配置。
+- 变现结构：常驻底部 banner + 插屏 + 走廊节奏；复活为单次激励入口。
+
+### 3.3 音频清单（明文，47 个）
+
+- 46 个短音效（0.10s–2.85s）+ 1 个 BGM 循环（30.08s，257KB）。
+- 文件名为 UUID；取证目录 `ogg_out/`。可按响度/时长初筛（0.1–0.5s 多为点击/落子，0.9–2s 多为消行/连击/奖励，2.3–2.85s 多为结算/升级）。
+
+### 3.4 未解出（HEK 加密）
+
+- 主计分表与连击文案（JS 内）、粒子参数（bundle import JSON）、贴图/字体。
+- 计分可通过录屏逐帧读分反推（消 1/2/3 行 + combo 现场校验）。
+
+---
+
+## 4. 美术与特效观测（截图 + 命名线索）
+
+- 视觉基调：深海军蓝渐变底，8×8 暗格棋盘；方块为立体斜角（顶面高光/右侧暗面/底部投影），六色板（橙/紫/蓝/绿/黄/青）；顶部金币+皇冠 HUD、大号白色分数、三槽底栏、绿色圆角主按钮；像素 mascot。
+- 已知演出（待录屏补参数）：
+  - 落子/消行：块体碎裂 + 粒子、分数数字滚动
+  - 连击：中央大字 + 蝴蝶边框（`ComboButterflyBorderEffectTrait`）
+  - 高风险提示：可落区域四周闪烁（`HighWeightBoardAroundBlinkTrait`）
+  - 换肤：SSS 展示演出
+- 与当前项目差异：对方为真实录制素材（46 SFX），我方为 4 个合成音；对方有美术字体与多皮肤，我方为代码绘制 + 回退字体。
+
+---
+
+## 5. 与当前 Godot 项目对比
+
+| 维度 | Block Blast Lite 1.1.5 | 当前项目（证据） | 差距结论 |
+|---|---|---|---|
+| 棋盘/底槽 | 8×8、3 块 | 8×8、3 槽（`scripts/rules/game_rules_config.gd:4-5`） | 一致 |
+| 形状池 | 42 种（ID 1–42），按池分段供给 | 经典 5 种、收集关约 17 种（`game_rules_config.gd:39-46`、`scripts/modes/mode_catalog.gd:89-137`） | 多样性差距大；扩池需配合可解性验证 |
+| 发牌 | 六层流水线 + 37 结构 + 165 组件 + DDA | 拒绝采样 + DFS 可解性（`scripts/rules/round_generator.gd:34-127`），无分层、无 DDA | 需引入「池过滤/排序/兜底/防死局替换」 |
+| 防死局 | 随机无死亡 replace 2–3、死亡难题延迟注入、兜底层 | 必须可解 DFS 保底（`round_generator.gd:227-300`） | 策略不同：我方「永不死」，对方「控死局率」制造张力 + 复活 |
+| 难度曲线 | highScore 3000 / score 2000 / chapter 12 分层 | <1500 分开屏光束供给（`scripts/main.gd` 内 game_state 375-394）、教学 1–2 关 | 可对标：按分数段切换池与算法 |
+| 计分 | 主表未解（录屏反推） | 放置=格数×10；清除=格数×10×(1+0.5×(L−1))（`scripts/rules/scoring.gd:17-27`） | 待录屏校准倍率/连击奖励 |
+| 连击 | 连击演出 + 蝴蝶边框 + 文案分级 | 分级赞语 + 光环（`scripts/ui/clear_praise.gd:6-9,54-99`） | 演出层级可再加一档 |
+| 复活/广告 | 复活算法 + 广告走廊 | 首败自动复活 + 插屏、120s 冷却（`scripts/main.gd:1247-1273`、`scripts/ads/ad_service.gd:8,98-113`） | 结构接近，后续可做 eCPM 分国策略 |
+| 落子演出 | 碎裂粒子 + 分数滚动 | Tween 闪→扫→碎 + 自绘粒子（`scripts/ui/move_feedback.gd:19-22,155-236,597-623`） | 已有骨架，可升级粒子/缓动/音画同步 |
+| 音效 | 46 个真实 SFX + 30s BGM | 4 个合成音 + 合成乐（`scripts/audio/feedback_audio.gd:20-25,86-146`） | 差距最大项之一 |
+| UI/字体 | 美术字体、皮肤系统 | 代码绘制、回退字体（`scripts/ui/block_art.gd:22-57`、`TYPOGRAPHY_DECISION.md`） | 字体与皮肤为独立议题 |
+
+---
+
+## 6. 升级建议（按优先级）
+
+### P1 表现层（用户感知最强，改动集中）
+1. **消行演出升级**：行→列顺序化清扫（先整行闪白约 60ms，再逐格碎裂/下落），连击叠加屏震与分数滚动（数字 tick 而非瞬变）。
+2. **连击边框演出**：对标 `ComboButterflyBorderEffectTrait`，combo≥2 时棋盘四周加彩带/蝴蝶粒子流（自绘或 GPUParticles2D）。
+3. **高危提示**：某块无任何可落点时，槽位红闪 + 可落区域高亮（参考 `HighWeightBoardAroundBlinkTrait`）。
+4. **音效补齐**：至少 8 类事件音（落子/行消/列消/多消/连击升调/失败/复活/奖励），用现有合成器升级或录制自有素材；消行音随 combo 升调。
+5. **分数动效**：HUD 分数滚动 + placement/clear 分层飘字（数据已在 `scoring.gd:48-54`）。
+
+### P2 发牌系统（核心手感）
+1. 引入「块池层 + 排序 + 兜底层」三件套：把 `round_generator` 的单一池改为 2–3 层过滤链（小池→全池→兜底替换）。
+2. 防死局替换：对「三块全不可放」按 `replaceCount=2~3` 替换候选块（替代直接判负）；DFS 仅保留给教学/收集关。
+3. 分数段 DDA：<1500 小池+简单算法；3000+ 引入移除简单块（removeBlockArr）与困难难题组件。
+4. 形状池扩展：5 → 15–21 种起步（2–5 格全形状子集），跑可解性回归后再考虑全 42 池。
+
+### P3 商业化（与当前广告模块对接）
+1. 分国家 eCPM 配置 + 走廊节奏（结构参考，不复制其配置值）。
+2. 复活改激励视频 + 冷却；新用户免 banner N 天作为留存开关。
+
+---
+
+## 7. 合规与风险
+
+- **不直接搬运**对方贴图、音频、文案等资产：HEK 资产未解密，且直接复用有版权风险；落地方式为「参数/时序/结构复刻 + 自有资源」。
+- 引擎/加固层的进一步解密仅在自有设备上做互操作性分析，产物用于理解协议与核对数值，不进入产品。
+
+## 8. 后续工作
+
+1. 手机空闲后：screenrecord 自动化试玩，逐帧提取消行/连击演出参数（时序、缩放、颜色、粒子数），并反推计分表。
+2. （可选）运行时 dump：frida-gadget 注入设备导出解密 JS/贴图/粒子，仅用于核对视觉参数。
+3. P1 表现层与 P2 发牌三件套落地 Godot 并回归。
+
+## 附录：取证文件索引（本机，不入库）
+
+- `C:\Users\EDY\Downloads\bb_lite_unpack\apks\`：Play 官方 base + splits
+- `libtask_json\cfg_*.json`：126 份发牌流水线模板
+- `libtask_strings\`：算法库内嵌字符串片段
+- `ogg_out\`：47 个明文音频
+- `base_x\assets\ecpmconfig\`、`base_x\assets\corridormapconfig\`：广告配置明文
+- `dispense2.py / playdl.py / dl_all.py`：Play 匿名分发下载工具链（可复用于同类分析）
+
+## 9. 落地进度
+
+### P1 表现层（2026-12-07 实现，待真机/桌面验收）
+- `scripts/ui/move_feedback.gd`：交叉消除改为「先横扫行、再纵扫列」两拍（sweep 时长按是否交叉自适应）；新增 combo≥2 的蝴蝶边框演出（四翼蝶沿棋盘边缘环游 + 金色/水色光带，随 accent 时钟淡出，不延长输入锁）。
+- `scripts/main.gd`：接入 `praise_requested` 播放赞语音效；托盘死块（无任何合法落点）红色脉冲提示（拖动/暂停/过场时隐藏）；`_try_show_game_over` 增加失败音。
+- `scripts/audio/feedback_audio.gd`：新增合成音 `combo`（双音铃）与 `fail`（下行低鸣）；`play_praise(tier, combo)` 随赞语等级与连击升调。
+- 回归：audio / rules / ui / terminal / mode-state / clear-color 六套 Godot 无头测试通过。
+
+### P2 发牌流水线（待实现）
+见第 6 节 P2 清单：块池层+排序+兜底层三件套、随机无死亡替换（2–3 块）、分数段 DDA（1500/3000）、形状池扩展。

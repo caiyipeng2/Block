@@ -8,6 +8,7 @@ signal shake_requested(strength: float, duration: float)
 signal impact_requested(strength: float, duration: float)
 signal target_arrived(kind: String, counted: bool)
 signal collections_settled
+signal praise_requested(tier: int, combo: int, line_count: int)
 
 const BlockArt = preload("res://scripts/ui/block_art.gd")
 const CollectionFlights = preload("res://scripts/ui/collection_flights.gd")
@@ -90,6 +91,7 @@ var _final_piece_scale := Vector2.ONE
 var _final_piece_lift := 0.0
 var _accent_progress := 0.0
 var _particles: Array[Dictionary] = []
+var _combo_border_power := 0.0
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -197,8 +199,9 @@ func play_move(
 	_final_piece_pivot = _placed_bounds_center()
 	_collect_clear_lines()
 	_busy = true
+	var sweep_duration := SWEEP_DURATION * (2.0 if _has_cross_clear() else 1.0)
 	var placement_duration := FINAL_PLACEMENT_DURATION if _final_move else clampf(durations.x, 0.06, 0.14)
-	_enqueue_collection_events(reduced_motion, placement_duration + FLASH_DURATION + SWEEP_DURATION)
+	_enqueue_collection_events(reduced_motion, placement_duration + FLASH_DURATION + sweep_duration)
 	queue_redraw()
 	if reduced_motion:
 		if gained > 0 and not _is_collection_presentation():
@@ -210,7 +213,7 @@ func play_move(
 	# Ordinary moves block at most .50s. The last piece has a distinct .48s
 	# lift-and-contact lead-in, followed by the same bounded clear phase.
 	# durations.y includes the flash and sweep, not just fragment dispersion.
-	_disperse_duration = clampf(durations.y - FLASH_DURATION - SWEEP_DURATION, 0.10, 0.20)
+	_disperse_duration = clampf(durations.y - FLASH_DURATION - sweep_duration, 0.10, 0.20)
 	_configure_clear_outline()
 	_tween = create_tween()
 	if _final_move:
@@ -228,7 +231,7 @@ func play_move(
 		_tween.tween_callback(_begin_clear)
 		_tween.tween_method(_set_flash_progress, 0.0, 1.0, FLASH_DURATION)
 		_tween.tween_callback(_begin_sweep)
-		_tween.tween_method(_set_sweep_progress, 0.0, 1.0, SWEEP_DURATION)
+		_tween.tween_method(_set_sweep_progress, 0.0, 1.0, sweep_duration)
 		_tween.tween_callback(_begin_dispersion)
 		_tween.tween_method(_set_clear_progress, 0.0, 1.0, _disperse_duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	_tween.tween_callback(_finish)
@@ -312,6 +315,7 @@ func reset_move(preserve_praise: bool = false) -> void:
 	_flash_progress = 0.0
 	_sweep_progress = 0.0
 	_accent_progress = 0.0
+	_combo_border_power = 0.0
 	_clear_started = false
 	_sweep_started = false
 	_dispersing = false
@@ -422,6 +426,7 @@ func _begin_dispersion() -> void:
 	_dispersing = true
 	_spawn_particles()
 	_start_combo()
+	_start_combo_border()
 	if _gained > 0 and not _is_collection_presentation():
 		_start_score_float(false)
 	_accent_tween = create_tween()
@@ -475,11 +480,24 @@ func _configure_clear_outline() -> void:
 func _clear_spectrum_color(point: Vector2) -> Color:
 	return ClearPreview.spectrum_color(point, _board_size, not _clear_rows.is_empty(), not _clear_columns.is_empty())
 
+func _has_cross_clear() -> bool:
+	return not _clear_rows.is_empty() and not _clear_columns.is_empty()
+
+func _wave_axis(value: int) -> float:
+	return float(value) / maxf(float(_board_size - 1), 1.0)
+
 func _clear_wave_offset(coordinate: Vector2i) -> float:
-	var axis := float(coordinate.x)
-	if _clear_columns.has(coordinate.x):
-		axis = minf(axis, float(coordinate.y)) if _clear_rows.has(coordinate.y) else float(coordinate.y)
-	return axis / maxf(float(_board_size - 1), 1.0)
+	# Cross clears read as two beats: every full row sweeps first, then the
+	# full columns follow, so an L-shaped clear never flashes as one slab.
+	var in_row := _clear_rows.has(coordinate.y)
+	var in_column := _clear_columns.has(coordinate.x)
+	if _has_cross_clear():
+		if in_row:
+			return 0.52 * _wave_axis(coordinate.x)
+		return 0.52 + 0.48 * _wave_axis(coordinate.y)
+	if in_column:
+		return _wave_axis(coordinate.y)
+	return _wave_axis(coordinate.x)
 
 func _cell_reveal_progress(coordinate: Vector2i) -> float:
 	return clampf((_sweep_progress - _clear_wave_offset(coordinate) * 0.82) / 0.18, 0.0, 1.0)
@@ -658,6 +676,7 @@ func _draw() -> void:
 			if whole_piece:
 				_draw_final_piece()
 			_draw_clear_lines()
+	_draw_combo_border()
 	_draw_endless_clear_accent()
 	_draw_clear_afterglow()
 	_draw_particles()
@@ -816,6 +835,58 @@ func _draw_endless_clear_accent() -> void:
 		draw_line(point - direction * star_radius * 1.7, point + direction * star_radius * 1.7, tint, 1.7, true)
 		var cross := Vector2(-direction.y, direction.x) * star_radius
 		draw_line(point - cross, point + cross, tint, 1.4, true)
+
+func _start_combo_border() -> void:
+	var combo := int(_context.get("combo", 0))
+	var line_count := _clear_rows.size() + _clear_columns.size()
+	if combo < 2 or line_count < 1 or _is_collection_presentation():
+		return
+	_combo_border_power = clampf(0.55 + float(combo - 2) * 0.12 + float(line_count - 1) * 0.10, 0.55, 1.35)
+	praise_requested.emit(ClearPraise.tier_for(line_count, combo), combo, line_count)
+
+func _draw_combo_border() -> void:
+	if _combo_border_power <= 0.0 or _accent_progress >= 1.0 or _cell_size <= 0.0:
+		return
+	var fade := sin(clampf(_accent_progress, 0.0, 1.0) * PI)
+	if fade <= 0.0:
+		return
+	var strength := _combo_border_power * fade
+	var rect := Rect2(_board_rect.position + _board_offset, _board_rect.size)
+	var time := _accent_progress * ACCENT_DURATION
+	# Perimeter ribbon: two counter-traveling light bands hug the frame.
+	var band := _cell_size * 0.10
+	draw_rect(rect.grow(band * 0.4), Color(ClearPraise.GOLD.r, ClearPraise.GOLD.g, ClearPraise.GOLD.b, 0.22 * strength), false, maxf(1.5, band * 0.34))
+	draw_rect(rect.grow(band * 1.1), Color(ClearPraise.AQUA.r, ClearPraise.AQUA.g, ClearPraise.AQUA.b, 0.10 * strength), false, maxf(1.0, band * 0.22))
+	# Butterflies: paired wings orbit the rim and flutter with the accent clock.
+	var count := 7 + int(strength * 6.0)
+	for index in range(count):
+		var phase := time * (0.55 + 0.10 * float(index % 3)) + float(index) / float(count)
+		var point := _perimeter_point(rect.grow(band * (0.7 + 0.5 * float(index % 4))), phase)
+		var flap := 0.55 + 0.45 * sin(time * 9.0 + float(index) * 1.7)
+		var wing := band * (0.9 + 0.5 * flap)
+		var tint := ClearPraise.GOLD if index % 3 == 0 else (ClearPraise.AQUA if index % 3 == 1 else Color("#f3b6ff"))
+		var alpha := (0.55 + 0.45 * flap) * strength
+		for side: float in [-1.0, 1.0]:
+			var tip := point + Vector2(wing * side, -wing * 0.85)
+			var lower := point + Vector2(wing * side * 0.55, wing * 0.35)
+			draw_polygon(PackedVector2Array([point, tip, lower]), PackedColorArray([
+				Color(tint.r, tint.g, tint.b, alpha), Color(tint.r, tint.g, tint.b, alpha * 0.35), Color(tint.r, tint.g, tint.b, 0.0)]))
+		draw_circle(point, maxf(1.2, wing * 0.14), Color(1.0, 0.98, 0.86, alpha))
+		draw_circle(point, maxf(2.4, wing * 0.30), Color(tint.r, tint.g, tint.b, alpha * 0.12))
+
+func _perimeter_point(rect: Rect2, t: float) -> Vector2:
+	var perimeter := maxf((rect.size.x + rect.size.y) * 2.0, 1.0)
+	var d := fposmod(t, 1.0) * perimeter
+	if d < rect.size.x:
+		return rect.position + Vector2(d, 0.0)
+	d -= rect.size.x
+	if d < rect.size.y:
+		return Vector2(rect.end.x, rect.position.y + d)
+	d -= rect.size.y
+	if d < rect.size.x:
+		return Vector2(rect.end.x - d, rect.end.y)
+	d -= rect.size.x
+	return Vector2(rect.position.x, rect.end.y - d)
 
 func _draw_rebound() -> void:
 	var origin := _rebound_from_origin.lerp(_rebound_to_origin, _rebound_progress)
