@@ -66,26 +66,38 @@ func generate_lite_round(board: BoardRules, difficulty_score: int = 0) -> Array[
 		return []
 	var weights := _weights_for_pool(pool, difficulty_score)
 	var use_deck: bool = rules_config.competitor_classic
+	var danger := _is_danger_board(board)
 	var tray: Array[PieceData] = []
 	for _index in range(tray_count):
 		tray.append(_draw_lite_piece(pool, weights, use_deck, difficulty_score).duplicate_piece())
-	var replacements := 0
-	var replace_limit := clampi(rules_config.dead_tray_replace_count, 0, tray_count)
-	while replacements < replace_limit and not _tray_has_legal_move(board, tray):
-		for index in range(tray.size()):
-			if replacements >= replace_limit:
-				break
-			if not board.get_legal_origins(tray[index]).is_empty():
-				continue
-			tray[index] = _draw_lite_piece(pool, weights, use_deck, difficulty_score).duplicate_piece()
-			replacements += 1
-			if _tray_has_legal_move(board, tray):
-				break
+	var replacements := _replace_dead_lite_pieces(board, tray, pool, weights, use_deck, difficulty_score, danger)
+	# Near-death DDA: fewer than the configured minimum pieces fit. Redraw the
+	# whole tray a bounded number of times and keep the most playable draw.
+	var redraws := 0
+	var best_playable := _playable_piece_count(board, tray)
+	var best_origins := _total_legal_origins(board, tray)
+	while best_playable > 0 and best_playable < rules_config.near_death_min_playable and redraws < rules_config.near_death_rerolls:
+		redraws += 1
+		var candidate: Array[PieceData] = []
+		for _index in range(tray_count):
+			candidate.append(_draw_lite_piece(pool, weights, use_deck, difficulty_score).duplicate_piece())
+		var candidate_replacements := _replace_dead_lite_pieces(board, candidate, pool, weights, use_deck, difficulty_score, danger)
+		var candidate_playable := _playable_piece_count(board, candidate)
+		var candidate_origins := _total_legal_origins(board, candidate)
+		if candidate_playable > best_playable or (candidate_playable == best_playable and candidate_origins > best_origins):
+			tray = candidate
+			replacements = candidate_replacements
+			best_playable = candidate_playable
+			best_origins = candidate_origins
+		if best_playable >= rules_config.near_death_min_playable:
+			break
 	var playable := _tray_has_legal_move(board, tray)
 	last_diagnostics = _diagnostics(1, false, "lite_tray", started_usec)
 	last_diagnostics["lite_tray"] = true
 	last_diagnostics["competitor_deck"] = use_deck
 	last_diagnostics["pool_size"] = pool.size()
+	last_diagnostics["danger_board"] = danger
+	last_diagnostics["near_death_redraws"] = redraws
 	last_diagnostics["late_tier"] = rules_config.late_pool_score > 0 and difficulty_score >= rules_config.late_pool_score
 	last_diagnostics["dead_replacements"] = replacements
 	last_diagnostics["tray_playable"] = playable
@@ -93,6 +105,64 @@ func generate_lite_round(board: BoardRules, difficulty_score: int = 0) -> Array[
 	if not playable:
 		_log_generation_issue("RoundGenerator drew a dead tray for the current board.")
 	return tray
+
+## The source game's no-death layer replaces every piece without a legal
+## origin individually (bounded by dead_tray_replace_count) instead of only
+## replacing a completely dead tray.
+func _replace_dead_lite_pieces(board: BoardRules, tray: Array[PieceData], pool: Array[PieceData], weights: Array[float], use_deck: bool, difficulty_score: int, danger: bool) -> int:
+	var replacements := 0
+	var limit := clampi(rules_config.dead_tray_replace_count, 0, tray.size())
+	while replacements < limit:
+		var replaced := false
+		for index in range(tray.size()):
+			if replacements >= limit:
+				break
+			if not board.get_legal_origins(tray[index]).is_empty():
+				continue
+			tray[index] = _draw_safe_lite_piece(pool, weights, use_deck, difficulty_score, danger).duplicate_piece()
+			replacements += 1
+			replaced = true
+		if not replaced:
+			break
+	return replacements
+
+## Fallback layer: on a nearly full board draw small shapes so the replaced
+## piece has a real chance of fitting.
+func _draw_safe_lite_piece(pool: Array[PieceData], weights: Array[float], use_deck: bool, difficulty_score: int, danger: bool) -> PieceData:
+	if not danger:
+		return _draw_lite_piece(pool, weights, use_deck, difficulty_score)
+	if use_deck:
+		return Deck.pick_small(_rng, difficulty_score, 3)
+	var small: Array[PieceData] = []
+	for piece in pool:
+		if piece.cells.size() <= 3:
+			small.append(piece)
+	if small.is_empty():
+		return _pick_piece(pool, weights)
+	return small[_rng.randi_range(0, small.size() - 1)]
+
+func _playable_piece_count(board: BoardRules, tray: Array[PieceData]) -> int:
+	var count := 0
+	for piece in tray:
+		if not board.get_legal_origins(piece).is_empty():
+			count += 1
+	return count
+
+func _total_legal_origins(board: BoardRules, tray: Array[PieceData]) -> int:
+	var total := 0
+	for piece in tray:
+		total += board.get_legal_origins(piece).size()
+	return total
+
+func _is_danger_board(board: BoardRules) -> bool:
+	if board == null:
+		return false
+	var occupied := 0
+	for y in range(board.size):
+		for x in range(board.size):
+			if board.get_cell(x, y) >= 0:
+				occupied += 1
+	return board.size * board.size - occupied <= rules_config.danger_free_cells
 
 ## Competitor classic draws come from the restored 31-shape, score-banded
 ## deck; other modes keep the configured pool sampler.

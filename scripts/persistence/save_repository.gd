@@ -19,6 +19,8 @@ static func defaults() -> Dictionary:
 		"reduced_motion": false,
 		"screen_shake": true,
 		"language": "zh_CN",
+		"classic_board_cursor": 0,
+		"classic_guide_step": 0,
 	}
 
 static func load_data(path: String = SAVE_PATH) -> Dictionary:
@@ -143,6 +145,14 @@ static func _normalized_data(data: Dictionary) -> Dictionary:
 	var language: Variant = data.get("language")
 	if language is String and language in L10n.SUPPORTED_CODES:
 		payload["language"] = language
+	# Competitor classic progression: the 2000-board cursor and the first-run
+	# guide step survive saves; anything else falls back to the defaults.
+	var board_cursor: Variant = _nonnegative_integer(data.get("classic_board_cursor"))
+	if board_cursor != null and board_cursor < 100000:
+		payload["classic_board_cursor"] = board_cursor
+	var guide_step: Variant = _nonnegative_integer(data.get("classic_guide_step"))
+	if guide_step != null and guide_step <= 3:
+		payload["classic_guide_step"] = guide_step
 	return payload
 
 static func _nonnegative_integer(value: Variant) -> Variant:

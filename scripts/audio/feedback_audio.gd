@@ -19,7 +19,7 @@ var _resume_music_after_ad := false
 
 func _ready() -> void:
 	if _sound_streams.is_empty():
-		for kind: String in ["click", "place", "clear", "invalid", "combo", "fail"]:
+		for kind: String in ["click", "place", "clear", "invalid", "combo", "fail", "allclear"]:
 			_sound_streams[kind] = _make_feedback(kind)
 	if _music_stream == null:
 		_music_stream = _make_music()
@@ -111,6 +111,10 @@ func _make_feedback(kind: String) -> AudioStreamWAV:
 			duration = 0.34
 			start_frequency = 196.0
 			end_frequency = 98.0
+		"allclear":
+			duration = 0.46
+			start_frequency = 523.25
+			end_frequency = 1046.5
 	var frame_count := int(duration * SAMPLE_RATE)
 	var pcm := PackedByteArray()
 	pcm.resize(frame_count * 2)

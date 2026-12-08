@@ -269,3 +269,38 @@
 1. 章节 JSON（NoTheme96Config / LevelConfigGameL49/61）——需在真机进入章节 UI 后再 dump 堆内存。
 2. 皮肤/盲盒与广告策略数值（gamecaches 下的 trait JSON 已可见文件名，未逐个解析）。
 3. 服务端 trait 具体参数（默认实验组数据）——需要登录态请求或堆内继续挖掘。
+
+## 11. 体验层还原（2026-12-08 第二批）
+
+### 11.1 经典模式首局 3 步固定教程（ClassGuideInfo）
+
+- 数据：`usr_data_guide_1..3` 三张固定盘全部还原（见 `scripts/rules/classic_guide.gd`）：
+  - 第 1 步：中列 3 宽彩条 + 第 4 行缺口，中槽 3×1 横块补入 → 三列消除；
+  - 第 2 步：三行彩条 + 第 2 列缺口，中槽 1×3 竖块补入 → 三行消除；
+  - 第 3 步：十字盘 + 中心 2×2 缺口，中槽 2×2 方块补入 → 双行双列（四线）消除。
+- 流程：经典首局进入教程，教程只接受能补线的落子；前两步不结算消除分（竞品 `classGuideStep < 2` 门控），第 3 步解锁；教程结束后在同一局继续无尽牌池发牌，之后才按 `classic_board_cursor` 消耗 2000 盘序列。
+- 持久化：`classic_guide_step`（0-2 教程中 / 3 已完成）与 `classic_board_cursor` 一并写入存档白名单（修复了上一版游标键会被存档规范化丢弃的问题）。
+- 测试加固：`run_rules_tests` 覆盖三步流程、锁定计分、拒绝非法落子、结束恢复三块与累计 130 分。
+
+### 11.2 濒死 DDA 辅助（libtask 无死亡/兜底层）
+
+- 死块替换从「整组全死才替换」改为「逐块替换无合法落点的方块」，仍受 `dead_tray_replace_count=2` 约束。
+- 濒死兜底：可用空格 ≤ `danger_free_cells`（默认 18）时，被替换方块优先抽 3 格以内小形状（`ClassicDeck.pick_small` / 池内小形状）。
+- 濒死重抽：托盘可放块数 ≥1 但 < `near_death_min_playable`（默认 2）时，整组重抽至多 `near_death_rerolls`（默认 2）次，保留可放块数/落点总数最优的一组；0 可放（全死盘）不做重抽，直接结束回合。
+- 诊断：`danger_board`、`near_death_redraws`、`dead_replacements` 写入生成诊断。
+
+### 11.3 全清庆祝与连击提示
+
+- 全清（300 分奖励触发时）：棋盘金色闪光 + 金边描边（约 0.6s 衰减）、专属上行和弦合成音 `allclear`、`全清！+N 分` 通知、5.0 强度屏震。
+- 连击提示沿用 P1 的赞语层（Combo/Perfect/Excellent/Unbelievable 分级 + 连击数 + 行数）与连击边框，本次未再改动。
+- 本地化：新增 `全清！+%d 分`（中/英/法）。
+
+### 11.4 验证
+
+- `tests/run_checks.py --suite all` 19 套全绿（rules 新增教程/DDA 用例；UI 套件对教程态夹具做了显式退出）。
+
+### 11.5 仍缺项（更新）
+
+1. 章节 JSON（NoTheme96Config / LevelConfigGameL49/61）——需在真机进入章节 UI 后再 dump 堆内存。
+2. 皮肤/盲盒与广告策略数值（gamecaches 下的 trait JSON 已可见文件名，未逐个解析）。
+3. 服务端 trait 具体参数（默认实验组数据）——需要登录态请求或堆内继续挖掘。

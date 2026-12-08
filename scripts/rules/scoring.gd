@@ -17,11 +17,14 @@ func _init(config: GameRulesConfig = null) -> void:
 ## Block Blast Lite classic formula: a single line pays 10 x combo, while n
 ## lines pay 10 x combo x n x (n - 1). Placement is one point per cell.
 var competitor_scoring: bool = false
+## Tutorial gate restored from the source game: clear/combo points only
+## count once classGuideStep has reached the third step.
+var combo_locked: bool = false
 const COMPETITOR_LINE_POINTS := 10
 
 func score_clear(cleared_cell_count: int, line_count: int) -> int:
 	if competitor_scoring:
-		if line_count <= 0:
+		if combo_locked or line_count <= 0:
 			return 0
 		var combo_value := maxi(combo, 1)
 		if line_count == 1:
@@ -41,6 +44,10 @@ func score_placement(placed_cell_count: int) -> int:
 	return placed_cell_count * base_points_per_cell
 
 func register_move(cleared_line: bool) -> void:
+	if combo_locked:
+		combo = 0
+		combo_misses = 0
+		return
 	if cleared_line:
 		combo += 1
 		combo_misses = 0

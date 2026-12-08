@@ -34,6 +34,14 @@ extends Resource
 ## only after screen_clear_min_round completed rounds).
 @export_range(0, 5000, 1) var screen_clear_bonus: int = 0
 @export_range(0, 99, 1) var screen_clear_min_round: int = 5
+## Near-death DDA restored from the source game's libtask layers: when fewer
+## than near_death_min_playable tray pieces have a legal origin, redraw the
+## whole tray up to near_death_rerolls times and keep the most playable draw.
+@export_range(0, 4, 1) var near_death_rerolls: int = 2
+@export_range(1, 3, 1) var near_death_min_playable: int = 2
+## Free-cell count at or below which dead-piece replacements prefer small
+## shapes (the source game's fallback block layer).
+@export_range(0, 64, 1) var danger_free_cells: int = 18
 ## Shapes the opening assist may use before opening_score_limit. Empty means
 ## the whole pool. Keeping this small preserves the bounded beam search.
 @export var opening_shape_ids: PackedStringArray = PackedStringArray(

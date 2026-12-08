@@ -77,7 +77,9 @@ func _test_defaults() -> void:
 		"reduced_motion": false,
 		"screen_shake": true,
 		"language": "zh_CN",
-	}, "defaults contain independent mode records, four boolean settings and Chinese language")
+		"classic_board_cursor": 0,
+		"classic_guide_step": 0,
+	}, "defaults contain independent mode records, four boolean settings, Chinese language and classic progression")
 
 func _test_path_contract() -> void:
 	_expect(_supports_isolated_paths(), "load_data and save_data accept an optional isolated path")

@@ -60,11 +60,26 @@ const BANDS := [
 ]
 
 static func pick(rng: RandomNumberGenerator, score: int) -> PieceData:
-	var entries: Array = BANDS[BANDS.size() - 1][2]
+	return _pick_from_entries(rng, _entries_for_score(score))
+
+## Danger fallback: only shapes with at most max_cells cells (the source
+## game's small-block layer when the board is nearly full).
+static func pick_small(rng: RandomNumberGenerator, score: int, max_cells: int = 3) -> PieceData:
+	var filtered: Array = []
+	for entry: Array in _entries_for_score(score):
+		if SHAPES[int(entry[0])].size() <= max_cells:
+			filtered.append(entry)
+	if filtered.is_empty():
+		return pick(rng, score)
+	return _pick_from_entries(rng, filtered)
+
+static func _entries_for_score(score: int) -> Array:
 	for band in BANDS:
 		if score >= int(band[0]) and score < int(band[1]):
-			entries = band[2]
-			break
+			return band[2]
+	return BANDS[BANDS.size() - 1][2]
+
+static func _pick_from_entries(rng: RandomNumberGenerator, entries: Array) -> PieceData:
 	var total := 0
 	for entry in entries:
 		total += int(entry[1])

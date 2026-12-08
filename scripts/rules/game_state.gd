@@ -5,6 +5,7 @@ const TutorialTrayBuilder = preload("res://scripts/rules/tutorial_tray_builder.g
 const ModeCatalog = preload("res://scripts/modes/mode_catalog.gd")
 const CollectionTraySupplier = preload("res://scripts/rules/collection_tray_supplier.gd")
 const OpeningTraySupplier = preload("res://scripts/rules/opening_tray_supplier.gd")
+const ClassicGuide = preload("res://scripts/rules/classic_guide.gd")
 const OPENING_ASSIST_SCORE_LIMIT := 1500
 const TARGET_KINDS := ["blue_diamond", "gold_gem", "yellow_star", "red_star"]
 
@@ -40,6 +41,10 @@ var target_remaining_counts: Dictionary = {}
 var difficulty_label := ""
 var retry_assist_strength := 0.0
 var revive_used := false
+## Classic first-run guide (restored 3-step tutorial): active while the step
+## index is 0..2, then 3 marks completion and the endless run continues.
+var classic_guide_active := false
+var classic_guide_step := -1
 var _tutorial_builder: TutorialTrayBuilder
 var _collection_targets_valid := true
 var _collection_supplier: CollectionTraySupplier
@@ -80,7 +85,15 @@ func _init(initial_seed: int = 0, board_size: int = 8, config: GameRulesConfig =
 		_read_collection_targets(setup)
 		if bool(setup.get("initial_setup_invalid", false)):
 			_collection_targets_valid = false
-	if _uses_tutorial_supplier():
+	var guide_step := int(setup.get("classic_guide_step", -1))
+	if mode == "classic" and rules_config.competitor_classic and guide_step >= 0 and guide_step < ClassicGuide.step_count():
+		classic_guide_active = true
+		classic_guide_step = guide_step
+		scoring.combo_locked = guide_step < 2
+	if classic_guide_active:
+		remaining_pieces = [ClassicGuide.piece_for_step(classic_guide_step)]
+		generation_diagnostics = setup.get("initial_diagnostics", {"reason": "classic_guide"}).duplicate(true)
+	elif _uses_tutorial_supplier():
 		_tutorial_builder = TutorialTrayBuilder.new(rules_config)
 		_fill_tutorial_tray(rules_config.tray_count)
 	elif _accept_initial_tray(setup):
@@ -191,6 +204,14 @@ func place_piece(piece_index: int, origin: Vector2i, color_id: int = 0) -> Dicti
 	var piece := remaining_pieces[piece_index]
 	if not board.can_place(piece, origin):
 		return _invalid_move_result("illegal")
+	if classic_guide_active:
+		# The guide only accepts the line-clearing placement that teaches the
+		# intended move; anything else keeps the piece in the tray.
+		var probe := board.duplicate_board()
+		probe.place(piece, origin, color_id)
+		var probe_clear := probe.clear_full_lines()
+		if int(probe_clear["rows"]) + int(probe_clear["columns"]) <= 0:
+			return _invalid_move_result("guide_requires_clear")
 	var placed_cells: Array[Vector2i] = []
 	for local_cell in piece.cells:
 		placed_cells.append(origin + local_cell)
@@ -242,20 +263,27 @@ func place_piece(piece_index: int, origin: Vector2i, color_id: int = 0) -> Dicti
 	if _objective_complete():
 		status = Status.LEVEL_COMPLETE
 	elif remaining_pieces.is_empty():
-		round_index += 1
-		if _uses_tutorial_supplier():
-			_fill_tutorial_tray(rules_config.tray_count)
-		elif objective_type == "collect":
-			_fill_collection_tray()
+		if classic_guide_active:
+			round_refilled = _advance_classic_guide()
+			if remaining_pieces.is_empty():
+				status = Status.GAME_OVER
+			elif not has_legal_move_for_any_remaining_piece():
+				status = Status.GAME_OVER
 		else:
-			_fill_regular_tray()
-		round_refilled = not remaining_pieces.is_empty()
-		if remaining_pieces.is_empty():
-			status = Status.GAME_OVER
-		elif not has_legal_move_for_any_remaining_piece():
-			# Lite-style draws may hand over a fully dead tray once the board is
-			# nearly full; there is no legal action left, so the round ends now.
-			status = Status.GAME_OVER
+			round_index += 1
+			if _uses_tutorial_supplier():
+				_fill_tutorial_tray(rules_config.tray_count)
+			elif objective_type == "collect":
+				_fill_collection_tray()
+			else:
+				_fill_regular_tray()
+			round_refilled = not remaining_pieces.is_empty()
+			if remaining_pieces.is_empty():
+				status = Status.GAME_OVER
+			elif not has_legal_move_for_any_remaining_piece():
+				# Lite-style draws may hand over a fully dead tray once the board is
+				# nearly full; there is no legal action left, so the round ends now.
+				status = Status.GAME_OVER
 	elif _uses_tutorial_supplier():
 		# After a player's different choice, certify the whole remaining tray,
 		# not just one currently legal move. Only replace it when that path died.
@@ -281,6 +309,7 @@ func place_piece(piece_index: int, origin: Vector2i, color_id: int = 0) -> Dicti
 		"gained": gained,
 		"score": scoring.score,
 		"combo": scoring_result["combo"],
+		"classic_guide_step": classic_guide_step,
 		"round_index": round_index,
 		"total_cleared_lines": total_cleared_lines,
 		"total_placed_cells": total_placed_cells,
@@ -322,6 +351,7 @@ func _invalid_move_result(reason: String) -> Dictionary:
 		"gained": 0,
 		"tray_adapted": false,
 		"certified_round_supplied": false,
+		"classic_guide_step": classic_guide_step,
 		"tutorial": _uses_tutorial_supplier(),
 		"score": scoring.score if scoring != null else 0,
 		"combo": scoring.combo if scoring != null else 0,
@@ -388,6 +418,34 @@ func _fill_collection_tray() -> void:
 
 func _uses_opening_supplier() -> bool:
 	return mode in ["free", "classic"] and not rules_config.competitor_classic and scoring.score < OPENING_ASSIST_SCORE_LIMIT
+
+## Loads the next fixed guide board and its single middle-slot piece. The
+## tutorial gate stays on for steps 0-1 and unlocks clear scoring at step 2,
+## mirroring the source game's classGuideStep >= 2 rule.
+func _advance_classic_guide() -> bool:
+	classic_guide_step += 1
+	if classic_guide_step < ClassicGuide.step_count():
+		_load_classic_guide_step(classic_guide_step)
+		return true
+	classic_guide_active = false
+	classic_guide_step = ClassicGuide.step_count()
+	scoring.combo_locked = false
+	scoring.combo = 0
+	scoring.combo_misses = 0
+	round_index += 1
+	_fill_regular_tray()
+	return not remaining_pieces.is_empty()
+
+func _load_classic_guide_step(step: int) -> void:
+	board = BoardRules.new(rules_config.board_size)
+	for entry: Dictionary in ClassicGuide.board_cells(step, rules_config.board_size):
+		board.set_cell(int(entry["x"]), int(entry["y"]), int(entry["color"]))
+	remaining_pieces = [ClassicGuide.piece_for_step(step)]
+	scoring.combo_locked = step < 2
+	scoring.combo = 0
+	scoring.combo_misses = 0
+	generation_diagnostics = {"classic_guide": true, "classic_guide_step": step}
+	generator.last_diagnostics = generation_diagnostics.duplicate(true)
 
 func _board_has_blocks() -> bool:
 	for y in range(board.size):

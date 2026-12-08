@@ -1,4 +1,8 @@
 {
+  "全清！+%d 分": {
+    "en": "Full clear! +%d",
+    "fr": "Grille vidée ! +%d"
+  },
   "放置位置无效": {
     "en": "Invalid placement",
     "fr": "Placement impossible"

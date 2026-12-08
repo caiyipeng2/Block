@@ -300,6 +300,11 @@ func _test_shared_clear_feedback(main) -> void:
 	main.move_feedback.reset()
 	for mode in ["free", "classic"]:
 		main._start_game(mode)
+		if mode == "classic" and main.game != null and bool(main.game.classic_guide_active):
+			# Feedback fixtures emulate a post-guide endless run; the first-run
+			# guide only accepts line-clearing placements by design.
+			main.game.classic_guide_active = false
+			main.game.classic_guide_step = 3
 		_equal(main.move_feedback.get_node("ClearPraise"), praise, "%s 复用同一个赞语层" % mode)
 		_equal(_feedback_rules_snapshot(main.game.rules_config), rules_before, "%s 保留原形状池、计分与严格 Combo 规则" % mode)
 		for line_count in [2, 3, 4]:

@@ -4,6 +4,7 @@ const L10n := preload("res://scripts/localization/game_locale.gd")
 const CollectionTemplates = preload("res://scripts/modes/collection_templates.gd")
 const CollectionTraySupplier = preload("res://scripts/rules/collection_tray_supplier.gd")
 const LevelTable = preload("res://scripts/modes/adventure_level_table.gd")
+const ClassicGuide = preload("res://scripts/rules/classic_guide.gd")
 const FREE := "free"
 const CLASSIC := "classic"
 const ADVENTURE := "adventure"
@@ -48,6 +49,34 @@ static func classic_board_count() -> int:
 	if text.is_empty():
 		return 0
 	return text.split("\n", false).size()
+
+static func classic_guide_total_steps() -> int:
+	return ClassicGuide.step_count()
+
+## First-run guide: three fixed boards from ClassGuideInfo, each with the
+## middle-slot piece only. GameState advances the steps internally; a cursor
+## is not consumed until the guide is finished.
+static func classic_guide_setup(step: int, config: GameRulesConfig) -> Dictionary:
+	var rules: GameRulesConfig = config if config != null else GameRulesConfig.new()
+	return {
+		"initial_cells": ClassicGuide.board_cells(step, rules.board_size),
+		"initial_pieces": [],
+		"initial_solution": [],
+		"target_cells": [],
+		"mode": CLASSIC,
+		"opening_assist_initial": false,
+		"level_seed": 0,
+		"difficulty_ratio": 0.0,
+		"candidate_samples": 1,
+		"solution_count_cap": 8,
+		"classic_guide_step": step,
+		"initial_diagnostics": {
+			"seed": 0,
+			"reason": "classic_guide",
+			"classic_guide_step": step,
+			"solution_certified": false,
+		},
+	}
 
 static func _competitor_board_setup(seed: int, rules: GameRulesConfig, board_cursor: int) -> Dictionary:
 	var text := FileAccess.get_file_as_string(CLASSIC_BOARDS_PATH)

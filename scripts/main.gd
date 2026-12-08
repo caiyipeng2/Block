@@ -75,6 +75,8 @@ var shake_elapsed := 0.0
 var shake_duration := 0.0
 var shake_strength := 0.0
 var final_impact_shake := false
+## Full-clear celebration overlay: 1 at the moment of the clear, decays fast.
+var screen_clear_flash := 0.0
 var last_notice_round := -1
 var preview_clear_colors: Dictionary = {}
 var clear_preview := ClearPreviewScript.new()
@@ -174,6 +176,8 @@ func _process(delta: float) -> void:
 		if progress >= 1.0:
 			_stop_board_shake()
 		move_feedback.set_board_offset(board_shake_offset)
+	if screen_clear_flash > 0.0:
+		screen_clear_flash = maxf(screen_clear_flash - delta * 1.6, 0.0)
 	queue_redraw()
 
 func _notification(what: int) -> void:
@@ -353,6 +357,11 @@ func _handle_release(position: Vector2) -> void:
 		board_placement_orders = next_orders
 		for coordinate in result["clear"]["cells"]:
 			board_placement_orders.erase(coordinate)
+		if game_mode == "classic" and rules_config.competitor_classic:
+			var guide_step := int(result.get("classic_guide_step", -1))
+			if guide_step >= 0 and int(save_data.get("classic_guide_step", 0)) != mini(guide_step, ModeCatalog.classic_guide_total_steps()):
+				save_data["classic_guide_step"] = mini(guide_step, ModeCatalog.classic_guide_total_steps())
+				_persist_data()
 		pending_move = result
 		last_gain = int(result.get("gained", 0))
 		var cleared_lines := int(result["clear"]["rows"]) + int(result["clear"]["columns"])
@@ -369,6 +378,14 @@ func _handle_release(position: Vector2) -> void:
 			cleared_lines,
 			int(result.get("combo", 0)),
 		]
+		var screen_clear_bonus := int(result.get("screen_clear_points", 0))
+		if screen_clear_bonus > 0:
+			# Restored full-clear celebration: gold board flash, dedicated
+			# rising chime, a record-style notice and a stronger shake.
+			screen_clear_flash = 1.0
+			_play_feedback("allclear")
+			gameplay_ui.show_notice(L10n.t("全清！+%d 分") % screen_clear_bonus, "record", _reduced_motion())
+			_request_board_shake(5.0, 0.34)
 		if game.scoring.score > _stored_high_score():
 			var first_record := not new_record
 			new_record = true
@@ -384,8 +401,12 @@ func _handle_release(position: Vector2) -> void:
 		move_feedback.play_move(before_board, result["placed_cells"], result["clear"]["cells"], int(result["placed_color"]), _board_rect(), rules_config.palette, Vector2(rules_config.placement_duration, rules_config.clear_duration), last_gain, _reduced_motion(), _move_feedback_context(result, clear_appearance, before_targets))
 	else:
 		_reset_visual_feedback()
-		status_text = "放置位置无效"
-		_play_feedback("invalid")
+		if str(result.get("reason", "")) == "guide_requires_clear":
+			status_text = "把方块补进缺口，补满整行或整列"
+			gameplay_ui.show_notice(L10n.t("拖动方块，填满一行或一列"), "info", _reduced_motion())
+		else:
+			status_text = "放置位置无效"
+			_play_feedback("invalid")
 	queue_redraw()
 
 func _move_feedback_context(result: Dictionary, clear_appearance: Dictionary, target_cells: Dictionary) -> Dictionary:
@@ -433,13 +454,21 @@ func _start_game(mode: String = "", level_id: int = 0) -> void:
 	var setup: Dictionary = {}
 	if next_mode == "classic":
 		next_level = 0
-		var board_cursor := int(save_data.get("classic_board_cursor", 0))
-		setup = ModeCatalog.classic_setup(seed, rules_config, board_cursor)
+		var guide_step := -1
 		if rules_config.competitor_classic:
-			var board_total := ModeCatalog.classic_board_count()
-			if board_total > 0:
-				save_data["classic_board_cursor"] = (board_cursor + 1) % board_total
-				_persist_data()
+			var stored_guide := int(save_data.get("classic_guide_step", 0))
+			if stored_guide >= 0 and stored_guide < ModeCatalog.classic_guide_total_steps():
+				guide_step = stored_guide
+		if guide_step >= 0:
+			setup = ModeCatalog.classic_guide_setup(guide_step, rules_config)
+		else:
+			var board_cursor := int(save_data.get("classic_board_cursor", 0))
+			setup = ModeCatalog.classic_setup(seed, rules_config, board_cursor)
+			if rules_config.competitor_classic:
+				var board_total := ModeCatalog.classic_board_count()
+				if board_total > 0:
+					save_data["classic_board_cursor"] = (board_cursor + 1) % board_total
+					_persist_data()
 	elif next_mode == "adventure":
 		next_level = clampi(next_level, 1, _unlocked_level())
 		var failures := SaveRepository.level_failure_count(save_data, next_level)
@@ -484,6 +513,7 @@ func _start_game(mode: String = "", level_id: int = 0) -> void:
 	_cancel_drag()
 	status_text = "拖动方块到棋盘"
 	last_gain = 0
+	screen_clear_flash = 0.0
 	_play_feedback("click")
 	_refresh_controls()
 	if screen == "game" and game.objective_type == "collect":
@@ -1735,6 +1765,12 @@ func _draw_game() -> void:
 		return
 	_draw_board()
 	_draw_tray()
+	if screen_clear_flash > 0.0:
+		# Restored full-clear celebration: a warm board flash with a gold rim.
+		var flash_rect := _board_rect()
+		flash_rect.position += board_shake_offset
+		draw_rect(flash_rect, Color(1.0, 0.9, 0.5, 0.16 * screen_clear_flash), true)
+		draw_rect(flash_rect.grow(4.0), Color(1.0, 0.84, 0.38, 0.55 * screen_clear_flash), false, 4.0)
 	var hint_y := minf(_tray_slot_rect(0).end.y + 22.0, size.y - 8.0)
 	if MobileLayout.is_mobile():
 		hint_y = minf(_tray_slot_rect(0).end.y + MobileLayout.dp(self, 20.0), MobileLayout.safe_content_rect(self).end.y - MobileLayout.dp(self, 8.0))

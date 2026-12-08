@@ -8,6 +8,7 @@ var _failures: int = 0
 func _initialize() -> void:
 	_run_tests()
 	_run_competitor_restore_tests()
+	_run_classic_guide_tests()
 	if _failures == 0:
 		print("RULE TESTS PASSED")
 		quit(0)
@@ -266,3 +267,53 @@ func _run_competitor_restore_tests() -> void:
 	early_state.round_index = 4
 	var early_move := early_state.place_piece(0, Vector2i(0, 0))
 	_assert_equal(early_move.get("screen_clear_points", -1), 0, "第 6 回合前没有全清奖励")
+
+## Classic first-run guide: three fixed ClassGuideInfo boards, one middle
+## piece per step, clear scoring locked until the third step, then endless.
+func _run_classic_guide_tests() -> void:
+	var config := GameRulesConfig.new()
+	config.competitor_classic = true
+	var state := GameState.new(3, 8, config, ModeCatalog.classic_guide_setup(0, config))
+	_assert_true(state.classic_guide_step == 0, "经典首局从教程第 1 步开始")
+	_assert_equal(state.remaining_pieces.size(), 1, "教程每步只发中间一块")
+	_assert_equal(state.remaining_pieces[0].shape_id, "guide_0", "第 1 步为横三连")
+	_assert_true(state.scoring.combo_locked, "教程前两步锁定消除计分")
+	_assert_equal(state.board.get_cell(3, 0), 4, "固定盘颜色 5 映射为色号 4")
+	_assert_equal(state.board.get_cell(3, 4), -1, "第 1 步缺口为空")
+	var wrong := state.place_piece(0, Vector2i(0, 0))
+	_assert_true(not bool(wrong["ok"]) and str(wrong["reason"]) == "guide_requires_clear", "教程只接受能补线的落子")
+	var step0 := state.place_piece(0, Vector2i(3, 4))
+	_assert_true(bool(step0["ok"]), "第 1 步横三连补进缺口")
+	_assert_equal(int(step0["clear"]["columns"]), 3, "第 1 步完成三列消除")
+	_assert_equal(int(step0.get("clear_points", -1)), 0, "锁定期间消除不计分")
+	_assert_equal(int(step0.get("classic_guide_step", -1)), 1, "结果携带推进后的教程步数")
+	_assert_equal(state.board.get_cell(0, 2), 4, "第 2 步固定盘已载入")
+	_assert_equal(state.remaining_pieces[0].shape_id, "guide_1", "第 2 步为竖三连")
+	var step1 := state.place_piece(0, Vector2i(2, 2))
+	_assert_equal(int(step1["clear"]["rows"]), 3, "第 2 步完成三行消除")
+	_assert_equal(int(step1.get("clear_points", -1)), 0, "第二步仍锁定消除计分")
+	_assert_equal(state.classic_guide_step, 2, "教程推进到第 3 步")
+	_assert_true(not state.scoring.combo_locked, "第 3 步解锁消除计分")
+	_assert_equal(state.remaining_pieces[0].shape_id, "guide_2", "第 3 步为 2x2 方块")
+	var step2 := state.place_piece(0, Vector2i(3, 3))
+	_assert_equal(int(step2["clear"]["rows"]) + int(step2["clear"]["columns"]), 4, "第 3 步十字四线消除")
+	_assert_equal(int(step2.get("clear_points", 0)), 120, "第 3 步按 10×连击×4×3 计分")
+	_assert_true(int(step2.get("clear_points", 0)) > 0, "第 3 步消除计分生效")
+	_assert_true(state.classic_guide_step == 3, "教程完成标记")
+	_assert_equal(state.remaining_pieces.size(), 3, "教程结束恢复三块发牌")
+	_assert_equal(state.scoring.score, 130, "教程累计 3+3+124 分")
+	var small_rng := RandomNumberGenerator.new()
+	small_rng.seed = 11
+	for _index in range(50):
+		var small := Deck.pick_small(small_rng, 0, 3)
+		_assert_true(small.cells.size() <= 3, "濒死替换只抽 3 格以内小方块")
+	var dda_config := GameRulesConfig.new()
+	dda_config.competitor_classic = true
+	dda_config.dead_tray_replace_count = 2
+	var generator := RoundGenerator.new(9, dda_config)
+	var full_board := BoardRules.new(8)
+	full_board.fill_all(1)
+	generator.generate_lite_round(full_board, 500)
+	_assert_equal(int(generator.last_diagnostics.get("near_death_redraws", -1)), 0, "全死棋盘不触发濒死重抽")
+	_assert_equal(int(generator.last_diagnostics.get("dead_replacements", -1)), 2, "死块替换受预算约束")
+	_assert_true(bool(generator.last_diagnostics.get("danger_board", false)), "近满盘标记濒死辅助")
