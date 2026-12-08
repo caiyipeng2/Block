@@ -1,6 +1,8 @@
 class_name RoundGenerator
 extends RefCounted
 
+const Deck = preload("res://scripts/rules/classic_deck.gd")
+
 var seed: int
 var rules_config: GameRulesConfig
 var _rng: RandomNumberGenerator
@@ -34,7 +36,7 @@ func _init(initial_seed: int = 0, config: GameRulesConfig = null) -> void:
 ## Unified tray entry: classic/free modes use the pool sampler that mirrors the
 ## source game; everything else keeps the certified solvable generator.
 func generate_tray(board: BoardRules, difficulty_score: int = 0) -> Array[PieceData]:
-	if rules_config.lite_tray_sampling:
+	if rules_config.lite_tray_sampling or rules_config.competitor_classic:
 		return generate_lite_round(board, difficulty_score)
 	return generate_solvable_round(board, [], difficulty_score)
 
@@ -63,9 +65,10 @@ func generate_lite_round(board: BoardRules, difficulty_score: int = 0) -> Array[
 		_round_counter += 1
 		return []
 	var weights := _weights_for_pool(pool, difficulty_score)
+	var use_deck: bool = rules_config.competitor_classic
 	var tray: Array[PieceData] = []
 	for _index in range(tray_count):
-		tray.append(_pick_piece(pool, weights).duplicate_piece())
+		tray.append(_draw_lite_piece(pool, weights, use_deck, difficulty_score).duplicate_piece())
 	var replacements := 0
 	var replace_limit := clampi(rules_config.dead_tray_replace_count, 0, tray_count)
 	while replacements < replace_limit and not _tray_has_legal_move(board, tray):
@@ -74,13 +77,14 @@ func generate_lite_round(board: BoardRules, difficulty_score: int = 0) -> Array[
 				break
 			if not board.get_legal_origins(tray[index]).is_empty():
 				continue
-			tray[index] = _pick_piece(pool, weights).duplicate_piece()
+			tray[index] = _draw_lite_piece(pool, weights, use_deck, difficulty_score).duplicate_piece()
 			replacements += 1
 			if _tray_has_legal_move(board, tray):
 				break
 	var playable := _tray_has_legal_move(board, tray)
 	last_diagnostics = _diagnostics(1, false, "lite_tray", started_usec)
 	last_diagnostics["lite_tray"] = true
+	last_diagnostics["competitor_deck"] = use_deck
 	last_diagnostics["pool_size"] = pool.size()
 	last_diagnostics["late_tier"] = rules_config.late_pool_score > 0 and difficulty_score >= rules_config.late_pool_score
 	last_diagnostics["dead_replacements"] = replacements
@@ -89,6 +93,13 @@ func generate_lite_round(board: BoardRules, difficulty_score: int = 0) -> Array[
 	if not playable:
 		_log_generation_issue("RoundGenerator drew a dead tray for the current board.")
 	return tray
+
+## Competitor classic draws come from the restored 31-shape, score-banded
+## deck; other modes keep the configured pool sampler.
+func _draw_lite_piece(pool: Array[PieceData], weights: Array[float], use_deck: bool, difficulty_score: int) -> PieceData:
+	if use_deck:
+		return Deck.pick(_rng, difficulty_score)
+	return _pick_piece(pool, weights)
 
 func _tray_has_legal_move(board: BoardRules, tray: Array[PieceData]) -> bool:
 	for piece in tray:

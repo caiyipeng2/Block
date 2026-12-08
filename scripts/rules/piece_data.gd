@@ -4,6 +4,8 @@ extends RefCounted
 var origin: Vector2i
 var cells: Array[Vector2i]
 var shape_id: String
+## Deck-assigned palette color (0-based); -1 uses the per-instance fallback.
+var color_id: int = -1
 ## Local marked cells travel with the piece until a legal placement commits.
 var targets: Dictionary = {}
 
@@ -19,7 +21,9 @@ func cell_count() -> int:
 	return cells.size()
 
 func duplicate_piece() -> PieceData:
-	return PieceData.new(origin, cells.duplicate(), shape_id, targets)
+	var copy := PieceData.new(origin, cells.duplicate(), shape_id, targets)
+	copy.color_id = color_id
+	return copy
 
 func is_valid_for_config(config: GameRulesConfig) -> bool:
 	if config != null:

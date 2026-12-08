@@ -21,8 +21,12 @@ static func display_name(mode: String) -> String:
 		_:
 			return L10n.t("自由模式")
 
-static func classic_setup(seed: int, config: GameRulesConfig) -> Dictionary:
+static func classic_setup(seed: int, config: GameRulesConfig, board_cursor: int = -1) -> Dictionary:
 	var rules: GameRulesConfig = config if config != null else GameRulesConfig.new()
+	if rules.competitor_classic and board_cursor >= 0:
+		var restored := _competitor_board_setup(seed, rules, board_cursor)
+		if not restored.is_empty():
+			return restored
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
 	var requested := roundi(float(rng.randi_range(16, 24)) * _board_scale(rules))
@@ -34,6 +38,58 @@ static func classic_setup(seed: int, config: GameRulesConfig) -> Dictionary:
 	result["candidate_samples"] = 1
 	result["solution_count_cap"] = 8
 	return result
+
+## Block Blast Lite opening boards: 2000 preset layouts consumed in order,
+## colors 1-7 matching the shipped palette order.
+const CLASSIC_BOARDS_PATH := "res://data/classic_boards.txt"
+
+static func classic_board_count() -> int:
+	var text := FileAccess.get_file_as_string(CLASSIC_BOARDS_PATH)
+	if text.is_empty():
+		return 0
+	return text.split("\n", false).size()
+
+static func _competitor_board_setup(seed: int, rules: GameRulesConfig, board_cursor: int) -> Dictionary:
+	var text := FileAccess.get_file_as_string(CLASSIC_BOARDS_PATH)
+	if text.is_empty():
+		return {}
+	var lines := text.split("\n", false)
+	if lines.is_empty():
+		return {}
+	var index := posmod(board_cursor, lines.size())
+	var line: String = lines[index].strip_edges()
+	var size := rules.board_size
+	if line.length() < size * size:
+		return {}
+	var cells: Array = []
+	for digit_index in range(size * size):
+		var digit := line.unicode_at(digit_index) - 48
+		if digit <= 0:
+			continue
+		cells.append({
+			"x": posmod(digit_index, size),
+			"y": int(floor(float(digit_index) / float(size))),
+			"color": mini(digit, 7) - 1,
+		})
+	return {
+		"initial_cells": cells,
+		"initial_pieces": [],
+		"initial_solution": [],
+		"target_cells": [],
+		"mode": CLASSIC,
+		"opening_assist_initial": false,
+		"level_seed": seed,
+		"difficulty_ratio": 0.0,
+		"candidate_samples": 1,
+		"solution_count_cap": 8,
+		"initial_diagnostics": {
+			"seed": seed,
+			"reason": "competitor_board",
+			"board_index": index,
+			"board_total": lines.size(),
+			"solution_certified": false,
+		},
+	}
 
 static func level_setup(level_id: int, total_levels: int, config: GameRulesConfig, retry_failures: int = 0) -> Dictionary:
 	var base: GameRulesConfig = config if config != null else GameRulesConfig.new()

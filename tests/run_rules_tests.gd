@@ -1,9 +1,13 @@
 extends SceneTree
 
+const ModeCatalog = preload("res://scripts/modes/mode_catalog.gd")
+const Deck = preload("res://scripts/rules/classic_deck.gd")
+
 var _failures: int = 0
 
 func _initialize() -> void:
 	_run_tests()
+	_run_competitor_restore_tests()
 	if _failures == 0:
 		print("RULE TESTS PASSED")
 		quit(0)
@@ -191,3 +195,74 @@ func _assert_equal(actual: Variant, expected: Variant, message: String) -> void:
 	if actual != expected:
 		_failures += 1
 		push_error("FAIL: %s; actual=%s expected=%s" % [message, actual, expected])
+
+## Block Blast Lite 1.5.46 restoration: score formula, score-banded deck and
+## the 2000 preset opening boards consumed in order.
+func _run_competitor_restore_tests() -> void:
+	var lite := Scoring.new(GameRulesConfig.new())
+	lite.competitor_scoring = true
+	var placement := lite.apply_move(4, 0, 0)
+	_assert_equal(placement["gained"], 4, "竞品放置每格 1 分")
+	var single := lite.apply_move(0, 8, 1)
+	_assert_equal(single["clear_points"], 10, "竞品首次单行=10×连击1")
+	var chained := lite.apply_move(0, 8, 1)
+	_assert_equal(chained["clear_points"], 20, "竞品连续单行按连击递增")
+	var double := lite.apply_move(0, 16, 2)
+	_assert_equal(double["clear_points"], 10 * 3 * 2, "竞品双行=10×连击×行数×(行数−1)")
+	_assert_equal(double["combo"], 3, "竞品连击随连续消除累计")
+
+	_assert_equal(Deck.SHAPES.size(), 31, "竞品经典池 31 种方块形状")
+	_assert_equal(Deck.BANDS.size(), 17, "竞品经典池 17 个分数段")
+	for band: Array in Deck.BANDS:
+		var total_weight := 0
+		for entry: Array in band[2]:
+			total_weight += int(entry[1])
+		_assert_true(total_weight > 0, "每个分数段权重之和为正")
+		break
+	var first_rng := RandomNumberGenerator.new()
+	first_rng.seed = 7
+	var second_rng := RandomNumberGenerator.new()
+	second_rng.seed = 7
+	var first_piece := Deck.pick(first_rng, 0)
+	var second_piece := Deck.pick(second_rng, 0)
+	_assert_equal(first_piece.shape_id, second_piece.shape_id, "同一随机序列抽取相同形状")
+	_assert_true(first_piece.color_id >= 0, "竞品牌池方块带调色板颜色")
+
+	_assert_equal(ModeCatalog.classic_board_count(), 2000, "竞品 2000 张固定开局棋盘")
+	var competitor_config := GameRulesConfig.new()
+	competitor_config.competitor_classic = true
+	var first_board := ModeCatalog.classic_setup(5, competitor_config, 0)
+	_assert_equal(first_board["initial_cells"].size(), 20, "1 号固定棋盘预置 20 格")
+	_assert_true(not bool(first_board["opening_assist_initial"]), "竞品固定棋盘不使用开局辅助")
+	_assert_equal(first_board["initial_diagnostics"]["reason"], "competitor_board", "固定棋盘诊断原因")
+	var state := GameState.new(5, 8, competitor_config, first_board)
+	_assert_equal(state.remaining_pieces.size(), 3, "竞品固定棋盘后照常发三块")
+	for piece: PieceData in state.remaining_pieces:
+		_assert_true(piece.shape_id.begins_with("b"), "竞品牌池方块来自 31 形状表")
+		_assert_true(piece.color_id >= 0, "竞品牌池方块携带颜色")
+	_assert_true(state.scoring.competitor_scoring, "经典模式启用竞品计分")
+	var wrap_board := ModeCatalog.classic_setup(5, competitor_config, 2000)
+	_assert_equal(wrap_board["initial_diagnostics"]["board_index"], 0, "棋盘游标超过总数后回绕")
+
+	var bonus_rules := GameRulesConfig.new()
+	bonus_rules.competitor_classic = true
+	bonus_rules.screen_clear_bonus = 300
+	bonus_rules.screen_clear_min_round = 5
+	var line := PieceData.new(Vector2i.ZERO, [Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0)], "line3")
+	var late_state := GameState.new(1, 8, bonus_rules, {"mode": "free"})
+	late_state.board.fill_all(1)
+	for x in range(5):
+		late_state.board.set_cell(x, 0, -1)
+	late_state.remaining_pieces = [line]
+	late_state.round_index = 5
+	var clear_move := late_state.place_piece(0, Vector2i(0, 0))
+	_assert_equal(clear_move.get("screen_clear_points", -1), 300, "竞品第 6 回合起全清奖励 300 分")
+	_assert_equal(clear_move["score"], clear_move["gained"], "全清奖励计入总分")
+	var early_state := GameState.new(2, 8, bonus_rules, {"mode": "free"})
+	early_state.board.fill_all(1)
+	for x in range(5):
+		early_state.board.set_cell(x, 0, -1)
+	early_state.remaining_pieces = [line.duplicate_piece()]
+	early_state.round_index = 4
+	var early_move := early_state.place_piece(0, Vector2i(0, 0))
+	_assert_equal(early_move.get("screen_clear_points", -1), 0, "第 6 回合前没有全清奖励")

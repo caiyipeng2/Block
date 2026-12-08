@@ -433,7 +433,13 @@ func _start_game(mode: String = "", level_id: int = 0) -> void:
 	var setup: Dictionary = {}
 	if next_mode == "classic":
 		next_level = 0
-		setup = ModeCatalog.classic_setup(seed, rules_config)
+		var board_cursor := int(save_data.get("classic_board_cursor", 0))
+		setup = ModeCatalog.classic_setup(seed, rules_config, board_cursor)
+		if rules_config.competitor_classic:
+			var board_total := ModeCatalog.classic_board_count()
+			if board_total > 0:
+				save_data["classic_board_cursor"] = (board_cursor + 1) % board_total
+				_persist_data()
 	elif next_mode == "adventure":
 		next_level = clampi(next_level, 1, _unlocked_level())
 		var failures := SaveRepository.level_failure_count(save_data, next_level)
@@ -1047,6 +1053,8 @@ func _sync_piece_colors() -> void:
 	piece_colors = active
 
 func _piece_color_id(piece: PieceData) -> int:
+	if piece != null and piece.color_id >= 0:
+		return piece.color_id
 	return int(piece_colors.get(piece.get_instance_id(), 0))
 
 func _piece_color(piece: PieceData) -> Color:

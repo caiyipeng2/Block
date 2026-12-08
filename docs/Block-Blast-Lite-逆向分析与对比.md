@@ -207,3 +207,65 @@
 - 形状池 5→15 种（3–5 格固定方向）；开局 1500 分内开屏辅助限定 `opening_shape_ids` 小池，保持有界搜索。
 - 冒险/收集模式保留认证可解路径。
 - 回归：19 套 Godot 无头测试全部通过。
+
+---
+
+## 10. 深度逆向：数值与关卡结构还原（2026-12-08）
+
+在用户授权使用三星真机后，通过 frida-gadget 17.31（LIEF 给 `libmmkv.so` 增加 `DT_NEEDED libgadget.so`，listen 127.0.0.1:27042）注入进程，扫描 V8 堆中的 UTF-16 字符串并按 `cc._RF` 注册边界切分，直接还原出全部游戏 JS 模块源码（`ClassScoreInfo`、`ClassGuideInfo`、`RatioConfig`、`Default2000Config`、`AlgorithmBlockConfig`、`algoAtom`、`BlockConfig`、`Storage` 等）。
+
+### 10.1 主计分表（ClassScoreInfo / ClassScore_Proxy）
+
+- 放置分：`putPos.length`，即**每放置 1 格得 1 分**（教程第 3 步放 2×2 后分数为 4，真机验证一致）。
+- 消除分（`classGuideStep >= 2` 后才启用；经典模式无引导门控）：
+  - 单行（`eliminateRowColCount == 1`）：`10 × 连续消除次数(combo)`；
+  - n≥2 行：`10 × combo × n × (n − 1)`（双行 = 20×combo，三行 = 60×combo，四行 = 120×combo）。
+- 全清奖励：`getClearScreenScore() = 300`，仅在 `roundNum > 5`（第 6 回合起）生效。
+- 单步总分 = 已有分 + 放置分 + 消除分 + 全清分 + 特殊块分（默认 0）。
+- 连击计数（BlocksProducerTouch.computeContinuousEliminateTimes）：连续消除 combo+1；`unEliminateTimes >= comboAllowNoContinuousTimes` 时清零（实战等价：一次未消除即断连）。
+
+### 10.2 发牌池权重（RatioConfig / NewRatioV1Config）
+
+- 17 个分数段：`0-300 / 300-500 / 500-700 / 700-1000 / 1000-1400 / 1400-1800 / 1800-2200 / 2200-2500 / 2500-3000 / 3000-3800 / 3800-4500 / 4500-5200 / 5200-6000 / 6000-6800 / 6800-7600 / 7600-8400 / 8400+`。
+- `RatioConfig`：每段 31 种形状（id 1–31），每项带 `weight` 与 `color`（1–7）；`NewRatioV1Config` 为 42 形状变体（由 `WeightScoreTbWayTrait` 切换）。默认走 31 形状表。
+- 极低分段（0-300）权重最高的是 3×3 九格块（26）、5 连块（30/35）、3 连块（23），1×1 单格（30）与 2 连块（10/0）并存 —— 竞品开局即带大块与单格。
+- 方块颜色 color1–7：`#5370e6 / #ebc13a / #9466d2 / #f0832e / #ce3938 / #50c449 / #51c1ed`（BlockConfig.originalBlockColor）。
+
+### 10.3 形状几何（algoAtom blockInfos）
+
+- 62 个矩阵：id 1–31 经典池（1–9 格）、32–42 扩展池（4–6 格）、101–111 收集大块（8–25 格，宽 2–5）。
+- 关键形状：1=单格；2/3=二连；4/5=三连；6=L3；8=J4；9=2×2；10=T4；11=5 连；12/21/23/24=L5；13=3×3 九格；14/18=S/Z4；16/19/20/25=S/Z/T 竖版；26=T4 反向；17/22=四连/五连竖版。
+
+### 10.4 固定开局棋盘（Default2000Config / DefaultNormalSurfaceTrait）
+
+- `LevelConfigs` 共 **2000 张** 8×8 固定棋盘（每格 0=空、1–7=颜色 id），每张 `RequiredScore: 100`、`weightMin: 300 / weightMax: 700`、`levelParam` 循环 1–6。
+- 消耗顺序：`classDefaultSurface` 记录已用序号，逐局取**下一个未用**的棋盘（首局 `defaultIndex=1` → 序号 0），全部用完后重置并进入随机态。
+- 也就是说「前几局固定棋盘」实为按 1→2000 号顺序消耗；每局开局盘面就带有 20–31 个预置方块。
+
+### 10.5 教程与章节
+
+- 教程（ClassGuideInfo）：3 步固定盘面（竖三连缺口 → 横三连缺口 → 十字四向缺口），每步带 `save_arr`、`producerBlocks`（如第 3 步中槽 2×2 方块）、`move` 拖放坐标与目标分；`classGuideStep`/`classGuideTotalStep`/`isFinishedGuide` 三个存档键。
+- 章节（ChapterConfig_Config / ChapterConfigInfo）：默认章节表 `configs/chapterCfg/NoTheme96Config`（96 章）、关卡表 `LevelConfigGameL49/61`；章节条件 `Way=score|collect` + `RequiredScore` / `RequiredCollections`；章节分 = 消除方块数 × 单块权重向上取整（`addBlocksEliminateEffectForChapter`）。
+- 章节/关卡 JSON 位于加密 resources bundle，需进入章节 UI 才会解密进内存；本次未取（见待办）。
+
+### 10.6 落地映射（Godot 项目）
+
+| 还原项 | 落地位置 |
+| --- | --- |
+| 31 形状 + 17 段权重 + 按色发块 | `scripts/rules/classic_deck.gd`（ClassicDeck） |
+| 2000 张固定开局盘 | `data/classic_boards.txt` + `ModeCatalog.classic_setup(board_cursor)` |
+| 每格 1 分 / 10×combo 消除 / 全清 300 | `scripts/rules/scoring.gd`（competitor_scoring）、`game_state.gd`（全清奖励，第 6 回合起） |
+| 竞品牌池抽样 + 死组替换 | `scripts/rules/round_generator.gd`（competitor_classic 时走 ClassicDeck） |
+| 经典固定盘游标持久化 | `scripts/main.gd`（`classic_board_cursor`） |
+| 7 色竞品调色板 | `config/default_rules.tres` + `game_rules_config.gd` 默认值 |
+| 开关与数值 | `GameRulesConfig.competitor_classic / screen_clear_bonus / screen_clear_min_round` |
+| 套件加固 | `tests/run_rules_tests.gd` 新增竞品计分/牌池/棋盘/全清奖励用例 |
+
+- 经典与自由模式启用竞品计分与牌池；冒险/收集保持原认证与旧计分（FR-SCORE-01~05）。
+- 回归：`tests/run_checks.py --suite all` 全绿（19 套，含 UI 588 检查与本地化 5858 检查）。
+
+### 10.7 仍缺项
+
+1. 章节 JSON（NoTheme96Config / LevelConfigGameL49/61）——需在真机进入章节 UI 后再 dump 堆内存。
+2. 皮肤/盲盒与广告策略数值（gamecaches 下的 trait JSON 已可见文件名，未逐个解析）。
+3. 服务端 trait 具体参数（默认实验组数据）——需要登录态请求或堆内继续挖掘。

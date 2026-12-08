@@ -56,6 +56,7 @@ func _init(initial_seed: int = 0, board_size: int = 8, config: GameRulesConfig =
 		rules_config = ModeCatalog.collection_rules(rules_config)
 	board = BoardRules.new(rules_config.board_size)
 	scoring = Scoring.new(rules_config)
+	scoring.competitor_scoring = rules_config.competitor_classic and mode in ["free", "classic"]
 	generator = RoundGenerator.new(initial_seed, rules_config)
 	target_score = maxi(0, int(setup.get("target_score", 0))) if mode == "adventure" and objective_type == "score" else 0
 	difficulty_label = str(setup.get("difficulty_label", ""))
@@ -221,6 +222,13 @@ func place_piece(piece_index: int, origin: Vector2i, color_id: int = 0) -> Dicti
 	var placement_points: int = scoring_result["placement_points"]
 	var clear_points: int = scoring_result["clear_points"]
 	var gained: int = scoring_result["gained"]
+	var screen_clear_points := 0
+	if scoring.competitor_scoring and rules_config.screen_clear_bonus > 0 and cleared_lines > 0 and not _board_has_blocks() and round_index + 1 > rules_config.screen_clear_min_round:
+		# Whole-board clear pays a flat bonus once the early rounds are over,
+		# mirroring the source game's getClearScreenScore unlock rule.
+		screen_clear_points = rules_config.screen_clear_bonus
+		scoring.score += screen_clear_points
+		gained += screen_clear_points
 	last_placement_points = placement_points
 	last_clear_points = clear_points
 	last_clear_lines = cleared_lines
@@ -266,11 +274,12 @@ func place_piece(piece_index: int, origin: Vector2i, color_id: int = 0) -> Dicti
 		"clear": clear_result,
 		"placement_points": placement_points,
 		"clear_points": clear_points,
+		"screen_clear_points": screen_clear_points,
 		"last_placement_points": last_placement_points,
 		"last_clear_points": last_clear_points,
 		"last_clear_lines": last_clear_lines,
 		"gained": gained,
-		"score": scoring_result["score"],
+		"score": scoring.score,
 		"combo": scoring_result["combo"],
 		"round_index": round_index,
 		"total_cleared_lines": total_cleared_lines,
@@ -306,6 +315,7 @@ func _invalid_move_result(reason: String) -> Dictionary:
 		"reason": reason,
 		"placement_points": 0,
 		"clear_points": 0,
+		"screen_clear_points": 0,
 		"last_placement_points": last_placement_points,
 		"last_clear_points": last_clear_points,
 		"last_clear_lines": last_clear_lines,
@@ -377,7 +387,14 @@ func _fill_collection_tray() -> void:
 	generator.last_diagnostics = generation_diagnostics.duplicate(true)
 
 func _uses_opening_supplier() -> bool:
-	return mode in ["free", "classic"] and scoring.score < OPENING_ASSIST_SCORE_LIMIT
+	return mode in ["free", "classic"] and not rules_config.competitor_classic and scoring.score < OPENING_ASSIST_SCORE_LIMIT
+
+func _board_has_blocks() -> bool:
+	for y in range(board.size):
+		for x in range(board.size):
+			if board.get_cell(x, y) >= 0:
+				return true
+	return false
 
 func _fill_regular_tray() -> void:
 	if not _uses_opening_supplier():

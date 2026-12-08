@@ -26,19 +26,29 @@ extends Resource
 ## only reroll pieces when the whole tray is dead, instead of certifying a
 ## complete three-piece solution. Adventure/collection keep certification.
 @export var lite_tray_sampling: bool = false
+## Restored Block Blast Lite classic rules: one point per placed cell, the
+## 10 x combo clear formula, a fixed 2000-board opening pool consumed in
+## order, and the 31-shape score-banded deck from ClassicDeck.
+@export var competitor_classic: bool = false
+## Whole-board clear bonus restored from the source game (300 points, live
+## only after screen_clear_min_round completed rounds).
+@export_range(0, 5000, 1) var screen_clear_bonus: int = 0
+@export_range(0, 99, 1) var screen_clear_min_round: int = 5
 ## Shapes the opening assist may use before opening_score_limit. Empty means
 ## the whole pool. Keeping this small preserves the bounded beam search.
 @export var opening_shape_ids: PackedStringArray = PackedStringArray(
 	["line3", "step3", "square4", "tee4", "corner5"]
 )
 
+## Palette order matches the source game's block color ids 1-7.
 @export var palette: PackedColorArray = PackedColorArray([
-	Color("#ff8b26"),
-	Color("#a85ce8"),
-	Color("#4477f3"),
-	Color("#53d63d"),
-	Color("#ffd14d"),
-	Color("#29c4e8")
+	Color("#5370e6"),
+	Color("#ebc13a"),
+	Color("#9466d2"),
+	Color("#f0832e"),
+	Color("#ce3938"),
+	Color("#50c449"),
+	Color("#51c1ed")
 ])
 @export var background_color: Color = Color("#38558f")
 @export var board_color: Color = Color("#182443")
