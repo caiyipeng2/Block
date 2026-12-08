@@ -454,6 +454,16 @@ func _start_game(mode: String = "", level_id: int = 0) -> void:
 	var setup: Dictionary = {}
 	if next_mode == "classic":
 		next_level = 0
+		var spice_probability := float(save_data.get("classic_spice_probability", rules_config.first_round_spice_probability))
+		spice_probability = clampf(spice_probability, 0.0, 1.0)
+		if rules_config.competitor_classic:
+			# $27877_f_ChangeFirstRoundSpiceOfferProbabilityTrait: a replay
+			# without any placement after a triggered first round skips the
+			# offer next game and decays the probability.
+			if game != null and game_mode == "classic" and bool(game.spice_triggered) and game.total_moves == game.spice_trigger_move:
+				spice_probability = maxf(0.2, spice_probability * 0.8)
+				save_data["classic_spice_probability"] = spice_probability
+			_persist_data()
 		var guide_step := -1
 		if rules_config.competitor_classic:
 			var stored_guide := int(save_data.get("classic_guide_step", 0))
@@ -469,6 +479,8 @@ func _start_game(mode: String = "", level_id: int = 0) -> void:
 				if board_total > 0:
 					save_data["classic_board_cursor"] = (board_cursor + 1) % board_total
 					_persist_data()
+		if rules_config.competitor_classic:
+			setup["first_round_spice_probability"] = spice_probability
 	elif next_mode == "adventure":
 		next_level = clampi(next_level, 1, _unlocked_level())
 		var failures := SaveRepository.level_failure_count(save_data, next_level)

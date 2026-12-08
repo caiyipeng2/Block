@@ -2,6 +2,7 @@ extends SceneTree
 
 const ModeCatalog = preload("res://scripts/modes/mode_catalog.gd")
 const Deck = preload("res://scripts/rules/classic_deck.gd")
+const BoardWeightHelper = preload("res://scripts/rules/board_weight.gd")
 
 var _failures: int = 0
 
@@ -9,6 +10,7 @@ func _initialize() -> void:
 	_run_tests()
 	_run_competitor_restore_tests()
 	_run_classic_guide_tests()
+	_run_dda_restore_tests()
 	if _failures == 0:
 		print("RULE TESTS PASSED")
 		quit(0)
@@ -232,6 +234,8 @@ func _run_competitor_restore_tests() -> void:
 	_assert_equal(ModeCatalog.classic_board_count(), 2000, "竞品 2000 张固定开局棋盘")
 	var competitor_config := GameRulesConfig.new()
 	competitor_config.competitor_classic = true
+	competitor_config.board_weight_guard = false
+	competitor_config.first_round_spice_probability = 0.0
 	var first_board := ModeCatalog.classic_setup(5, competitor_config, 0)
 	_assert_equal(first_board["initial_cells"].size(), 20, "1 号固定棋盘预置 20 格")
 	_assert_true(not bool(first_board["opening_assist_initial"]), "竞品固定棋盘不使用开局辅助")
@@ -317,3 +321,66 @@ func _run_classic_guide_tests() -> void:
 	_assert_equal(int(generator.last_diagnostics.get("near_death_redraws", -1)), 0, "全死棋盘不触发濒死重抽")
 	_assert_equal(int(generator.last_diagnostics.get("dead_replacements", -1)), 2, "死块替换受预算约束")
 	_assert_true(bool(generator.last_diagnostics.get("danger_board", false)), "近满盘标记濒死辅助")
+
+## Restored DDA trio: BinaryBoard weight formula, first-round spice offer and
+## the revive rescue.
+func _run_dda_restore_tests() -> void:
+	var empty_board := BoardRules.new(8)
+	_assert_true(absf(BoardWeightHelper.compute(empty_board) - (-14.8)) < 0.01, "空盘重量 -14.8")
+	var half_board := BoardRules.new(8)
+	for y in range(4):
+		for x in range(8):
+			half_board.set_cell(x, y, 1)
+	_assert_true(absf(BoardWeightHelper.compute(half_board) - 246.0) < 0.01, "上半满棋盘重量 246")
+	var full_board := BoardRules.new(8)
+	full_board.fill_all(1)
+	_assert_true(absf(BoardWeightHelper.compute(full_board) - 742.0) < 0.01, "满盘重量 742")
+
+	var config := GameRulesConfig.new()
+	config.competitor_classic = true
+	var spice_setup := ModeCatalog.classic_guide_setup(2, config)
+	spice_setup["first_round_spice_probability"] = 1.0
+	var spice_state := GameState.new(3, 8, config, spice_setup)
+	spice_state.place_piece(0, Vector2i(3, 3))
+	_assert_true(spice_state.spice_triggered, "教程后空盘触发首轮送分")
+	_assert_equal(str(spice_state.generation_diagnostics.get("tray_source", "")), "first_round_spice", "送分托盘来源标记")
+	_assert_equal(spice_state.remaining_pieces.size(), 3, "送分托盘仍为三块")
+	var quiet_setup := ModeCatalog.classic_guide_setup(2, config)
+	quiet_setup["first_round_spice_probability"] = 0.0
+	var quiet_state := GameState.new(3, 8, config, quiet_setup)
+	quiet_state.place_piece(0, Vector2i(3, 3))
+	_assert_true(not quiet_state.spice_triggered, "概率为 0 时不触发首轮送分")
+	var board_setup := ModeCatalog.classic_setup(5, config, 1)
+	board_setup["first_round_spice_probability"] = 1.0
+	var board_state := GameState.new(5, 8, config, board_setup)
+	_assert_true(not board_state.spice_triggered, "非空固定盘不触发首轮送分")
+
+	var guard_state := GameState.new(4, 8, config, {"mode": "classic", "first_round_spice_probability": 0.0})
+	for y in range(4):
+		for x in range(8):
+			guard_state.board.set_cell(x, y, 1)
+	guard_state._fill_regular_tray()
+	_assert_equal(str(guard_state.generation_diagnostics.get("tray_source", "")), "board_weight_assist", "重量出窗注入送分托盘")
+	_assert_true(absf(float(guard_state.generation_diagnostics.get("board_weight", -1.0)) - 246.0) < 0.01, "诊断记录棋盘重量")
+	var guard_off := GameRulesConfig.new()
+	guard_off.competitor_classic = true
+	guard_off.board_weight_guard = false
+	var plain_state := GameState.new(4, 8, guard_off, {"mode": "classic", "first_round_spice_probability": 0.0})
+	for y in range(4):
+		for x in range(8):
+			plain_state.board.set_cell(x, y, 1)
+	plain_state._fill_regular_tray()
+	_assert_true(str(plain_state.generation_diagnostics.get("tray_source", "")) != "board_weight_assist", "关闭守卫后不注入")
+
+	var revive_state := GameState.new(5, 8, config, {"mode": "free", "first_round_spice_probability": 0.0})
+	revive_state.board.fill_all(1)
+	for x in range(8):
+		revive_state.board.set_cell(x, 0, -1)
+	revive_state.remaining_pieces = [PieceData.new(Vector2i.ZERO, [Vector2i.ZERO], "single")]
+	revive_state.status = GameState.Status.GAME_OVER
+	_assert_true(revive_state.revive_after_failure(0), "复活成功")
+	_assert_true(revive_state.revive_rescue_pending, "复活后标记救场")
+	revive_state._fill_regular_tray()
+	_assert_equal(str(revive_state.generation_diagnostics.get("tray_source", "")), "revive_rescue", "复活后补盘走救场托盘")
+	_assert_true(not revive_state.revive_rescue_pending, "救场只消费一次")
+	_assert_equal(revive_state.remaining_pieces.size(), 3, "救场托盘三块")

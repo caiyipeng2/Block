@@ -6,6 +6,7 @@ const ModeCatalog = preload("res://scripts/modes/mode_catalog.gd")
 const CollectionTraySupplier = preload("res://scripts/rules/collection_tray_supplier.gd")
 const OpeningTraySupplier = preload("res://scripts/rules/opening_tray_supplier.gd")
 const ClassicGuide = preload("res://scripts/rules/classic_guide.gd")
+const BoardWeight = preload("res://scripts/rules/board_weight.gd")
 const OPENING_ASSIST_SCORE_LIMIT := 1500
 const TARGET_KINDS := ["blue_diamond", "gold_gem", "yellow_star", "red_star"]
 
@@ -45,6 +46,13 @@ var revive_used := false
 ## index is 0..2, then 3 marks completion and the endless run continues.
 var classic_guide_active := false
 var classic_guide_step := -1
+## Restored DDA assists: first-round spice offer (FirstRoundSpiceOfferTrait),
+## revive rescue and the board-weight guard (ControlWeightTrait).
+var spice_triggered := false
+var spice_trigger_move := -1
+var revive_rescue_pending := false
+var _spice_offer_pending := false
+var _spice_probability := 0.0
 var _tutorial_builder: TutorialTrayBuilder
 var _collection_targets_valid := true
 var _collection_supplier: CollectionTraySupplier
@@ -90,6 +98,11 @@ func _init(initial_seed: int = 0, board_size: int = 8, config: GameRulesConfig =
 		classic_guide_active = true
 		classic_guide_step = guide_step
 		scoring.combo_locked = guide_step < 2
+	if mode == "classic" and rules_config.competitor_classic:
+		var spice_probability := clampf(float(setup.get("first_round_spice_probability", rules_config.first_round_spice_probability)), 0.0, 1.0)
+		if spice_probability > 0.0:
+			_spice_offer_pending = true
+			_spice_probability = spice_probability
 	if classic_guide_active:
 		remaining_pieces = [ClassicGuide.piece_for_step(classic_guide_step)]
 		generation_diagnostics = setup.get("initial_diagnostics", {"reason": "classic_guide"}).duplicate(true)
@@ -183,6 +196,9 @@ func revive_after_failure(max_clear: int = 8) -> bool:
 	for index in range(mini(maxi(0, max_clear), candidates.size())):
 		trial.set_cell(candidates[index].x, candidates[index].y, -1)
 	board = trial
+	if rules_config.competitor_classic and mode in ["free", "classic"]:
+		# Restored revive algorithm: the next regular tray is a rescue draw.
+		revive_rescue_pending = true
 	if remaining_pieces.is_empty() or not has_legal_move_for_any_remaining_piece():
 		if _uses_tutorial_supplier():
 			_fill_tutorial_tray(rules_config.tray_count)
@@ -193,6 +209,7 @@ func revive_after_failure(max_clear: int = 8) -> bool:
 	if remaining_pieces.is_empty() or not has_legal_move_for_any_remaining_piece():
 		board = original_board
 		remaining_pieces = original_pieces
+		revive_rescue_pending = false
 		return false
 	revive_used = true
 	status = Status.PLAYING
@@ -455,6 +472,8 @@ func _board_has_blocks() -> bool:
 	return false
 
 func _fill_regular_tray() -> void:
+	if _try_special_assist_tray():
+		return
 	if not _uses_opening_supplier():
 		# Adventure levels keep the certified three-piece solution guarantee;
 		# classic/free follow the source game's pool sampling instead.
@@ -475,6 +494,58 @@ func _fill_regular_tray() -> void:
 	generation_diagnostics["seed"] = generator.seed
 	generation_diagnostics["round"] = round_index
 	generator.last_diagnostics = generation_diagnostics.duplicate(true)
+
+## Restored DDA assists for classic/free (competitor rules): the revive
+## rescue and the first-round spice offer draw a certified clear-friendly
+## tray, and the board-weight guard injects the source game's ALGO_SCORE
+## equivalent whenever the board weight leaves its healthy window.
+func _try_special_assist_tray() -> bool:
+	if not rules_config.competitor_classic or mode not in ["free", "classic"]:
+		_spice_offer_pending = false
+		revive_rescue_pending = false
+		return false
+	if revive_rescue_pending:
+		revive_rescue_pending = false
+		if _build_assist_tray("revive_rescue"):
+			return true
+	if _spice_offer_pending:
+		_spice_offer_pending = false
+		if _spice_probability > 0.0 and not _board_has_blocks():
+			var spice_rng := _assist_rng(0x51CE0FFE)
+			if spice_rng.randf() < _spice_probability and _build_assist_tray("first_round_spice"):
+				spice_triggered = true
+				spice_trigger_move = total_moves
+				return true
+	if mode == "classic" and rules_config.board_weight_guard and rules_config.board_weight_assist_probability > 0.0:
+		var weight := BoardWeight.compute(board)
+		if weight > 100.0 and (weight < 370.0 or weight > 450.0):
+			var weight_rng := _assist_rng(0x5EEDBEEF)
+			if weight_rng.randf() < rules_config.board_weight_assist_probability and _build_assist_tray("board_weight_assist"):
+				generation_diagnostics["board_weight"] = weight
+				generator.last_diagnostics = generation_diagnostics.duplicate(true)
+				return true
+	return false
+
+func _build_assist_tray(reason: String) -> bool:
+	if _opening_supplier == null:
+		_opening_supplier = OpeningTraySupplier.new(rules_config, generator.seed)
+	var supplied := _opening_supplier.build(board, generator, OPENING_ASSIST_SCORE_LIMIT)
+	var pieces: Array = supplied.get("pieces", [])
+	if pieces.size() != rules_config.tray_count:
+		return false
+	remaining_pieces.assign(pieces)
+	generator.last_solution.assign(supplied.get("solution", []).duplicate(true))
+	generation_diagnostics = supplied["diagnostics"].duplicate(true)
+	generation_diagnostics["seed"] = generator.seed
+	generation_diagnostics["round"] = round_index
+	generation_diagnostics["tray_source"] = reason
+	generator.last_diagnostics = generation_diagnostics.duplicate(true)
+	return true
+
+func _assist_rng(tag: int) -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = absi(generator.seed ^ (total_moves * 7919) ^ (round_index * 104729) ^ tag)
+	return rng
 
 func _uses_tutorial_supplier() -> bool:
 	return mode == "adventure" and objective_type == "score" and (level_id == 1 or level_id == 2)

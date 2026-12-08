@@ -34,6 +34,15 @@ extends Resource
 ## only after screen_clear_min_round completed rounds).
 @export_range(0, 5000, 1) var screen_clear_bonus: int = 0
 @export_range(0, 99, 1) var screen_clear_min_round: int = 5
+## Restored first-round spice offer: with this probability the first regular
+## tray of a classic run (empty board only) is a certified clear-friendly
+## draw, matching the source game's ALGO_FILL_REPEAT injection.
+@export_range(0.0, 1.0, 0.05) var first_round_spice_probability: float = 0.8
+## Board weight guard restored from the source game: when the computed board
+## weight leaves [370, 450] while above 100, inject a clear-friendly tray
+## (the source's ALGO_SCORE algorithm).
+@export var board_weight_guard: bool = true
+@export_range(0.0, 1.0, 0.05) var board_weight_assist_probability: float = 1.0
 ## Near-death DDA restored from the source game's libtask layers: when fewer
 ## than near_death_min_playable tray pieces have a legal origin, redraw the
 ## whole tray up to near_death_rerolls times and keep the most playable draw.

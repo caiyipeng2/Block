@@ -79,6 +79,7 @@ func _test_defaults() -> void:
 		"language": "zh_CN",
 		"classic_board_cursor": 0,
 		"classic_guide_step": 0,
+		"classic_spice_probability": 0.8,
 	}, "defaults contain independent mode records, four boolean settings, Chinese language and classic progression")
 
 func _test_path_contract() -> void:

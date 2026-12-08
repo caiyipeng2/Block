@@ -304,3 +304,35 @@
 1. 章节 JSON（NoTheme96Config / LevelConfigGameL49/61）——需在真机进入章节 UI 后再 dump 堆内存。
 2. 皮肤/盲盒与广告策略数值（gamecaches 下的 trait JSON 已可见文件名，未逐个解析）。
 3. 服务端 trait 具体参数（默认实验组数据）——需要登录态请求或堆内继续挖掘。
+
+## 12. 送分与 DDA 三件套（2026-12-08 第三批）
+
+### 12.1 首轮 80% 清盘友好开局（FirstRoundSpiceOfferTrait）
+
+- 源码规则（modules642/FirstRoundSpiceOfferTrait.js）：`roundNum == 1` 且 `random() > updateProbability(0.8)` 返回；否则把棋盘转成 BinaryBoard，若为空盘则 `algorithmList.unshift(ALGO_FILL_REPEAT)`（保证块组能填空/清盘的算法）。
+- 概率状态机（modules642/_27877_f_ChangeFirstRoundSpiceOfferProbabilityTrait.js）：`firstRoundSpiceProbabilityData = {currentProbability: .8, lastGameRound: 0, hasTriggeredThisGame: false, skipNextGame: false, isEmptyBoardReplay: true}`；触发后未落子就重开（`hasTriggeredThisGame && isEmptyBoardReplay`）→ `skipNextGame = true` 且 `decreaseProbability()`；`getCurrentProbability()` 在 skipNextGame 时返回 0。
+- 落地：经典/自由（竞品规则）第一个常规托盘若棋盘为空，按概率 0.8 走 `OpeningTraySupplier` 认证清盘友好组（`tray_source = first_round_spice`）；重开且触发后未落子 → 下一局概率归零并衰减（×0.8，下限 0.2），概率持久化在 `classic_spice_probability`。
+- 注意：竞品的 offer 只在空盘触发；固定棋盘开局不会触发（与源码 `isEmpty()` 判断一致）。
+
+### 12.2 棋盘重量守卫（ControlWeightTrait + BinaryBoard.getWeightValueObj）
+
+- 源码规则（modules642/ControlWeightTrait.js）：`Min_W=370 / Min_Min_W=100 / Max_W=450`；每次 PostPreprocessing 计算棋盘重量 `W`，若 `(370 ≤ W ≤ 450) 或 W ≤ 100` 保持正常；否则 `algorithmList` 头部注入 `ALGO_SCORE`（送分算法）。
+- 重量公式（modules442/BinaryBoard.js 完整移植到 `scripts/rules/board_weight.gd`）：基准 246，加「行填充数 × 该行空格的行向贴边数」与「列填充数 × 空格的列向贴边数」，减/加形状可放奖励 `a`（3×3 可放数 i、5×1 l、1×5 u；`i≥3 ? i+20 : 2i+10+l/3+3+u/3+3`），再按空格数 s 与 32 的差做 `/5`（s≥32 或 i>0）或 `/2` 修正。
+- 落地：经典模式每轮补盘前计算重量（诊断 `board_weight`），出窗时以概率 1.0 注入清盘友好托盘（`tray_source = board_weight_assist`）；`board_weight_guard` 可整体关闭。
+- 公式向量（测试固化）：空盘 -14.8、上半满盘 246、满盘 742。
+
+### 12.3 复活救场
+
+- 源码证据：libtask 复活组件使用专用 stateless 集合 `[4] / [58,130] / [2]`（复活后走独立算法，不沿用常规发牌）。
+- 落地：`revive_after_failure` 成功后标记一次 `revive_rescue_pending`，下一个常规托盘走清盘友好认证组（`tray_source = revive_rescue`）；复活回滚时清除标记，只消费一次。
+
+### 12.4 验证
+
+- `tests/run_rules_tests.gd` 新增：重量公式三组向量、首轮送分（概率 1/0/非空盘）、重量守卫开/关、复活救场一次性消费。
+- 其余套件（save/ui/localization/mode-state/ad-revive/terminal/leaderboard-navigation）保持全绿。
+
+### 12.5 仍缺项
+
+1. 章节 JSON（NoTheme96Config / LevelConfigGameL49/61）——需在真机进入章节 UI 后再 dump 堆内存。
+2. 高连击压制（LimitHighComboTrait 的 22 stateless + downgrade 参数实现不在已提取 bundle 内）、反刷分（TerminateRefreshScore 触发条件为连续 4–10 轮重复同一组块，随机池下几乎不触发）——暂不复刻。
+3. UCB 池过滤依赖服务端 ban_list；PeakDistribution 为 Beta 随机 5 算法权重调度，置信度低——不复刻。

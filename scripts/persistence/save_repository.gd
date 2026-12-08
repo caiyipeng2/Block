@@ -21,6 +21,7 @@ static func defaults() -> Dictionary:
 		"language": "zh_CN",
 		"classic_board_cursor": 0,
 		"classic_guide_step": 0,
+		"classic_spice_probability": 0.8,
 	}
 
 static func load_data(path: String = SAVE_PATH) -> Dictionary:
@@ -153,6 +154,9 @@ static func _normalized_data(data: Dictionary) -> Dictionary:
 	var guide_step: Variant = _nonnegative_integer(data.get("classic_guide_step"))
 	if guide_step != null and guide_step <= 3:
 		payload["classic_guide_step"] = guide_step
+	var spice_probability: Variant = data.get("classic_spice_probability")
+	if (spice_probability is float or spice_probability is int) and is_finite(float(spice_probability)):
+		payload["classic_spice_probability"] = clampf(float(spice_probability), 0.0, 1.0)
 	return payload
 
 static func _nonnegative_integer(value: Variant) -> Variant:
