@@ -11,6 +11,7 @@ func _initialize() -> void:
 	_run_competitor_restore_tests()
 	_run_classic_guide_tests()
 	_run_dda_restore_tests()
+	_run_guard_tests()
 	if _failures == 0:
 		print("RULE TESTS PASSED")
 		quit(0)
@@ -322,8 +323,50 @@ func _run_classic_guide_tests() -> void:
 	_assert_equal(int(generator.last_diagnostics.get("dead_replacements", -1)), 2, "死块替换受预算约束")
 	_assert_true(bool(generator.last_diagnostics.get("danger_board", false)), "近满盘标记濒死辅助")
 
-## Restored DDA trio: BinaryBoard weight formula, first-round spice offer and
-## the revive rescue.
+## Restored LimitHighComboTrait / TerminateRefreshScoreTrait guards.
+func _run_guard_tests() -> void:
+	var config := GameRulesConfig.new()
+	config.competitor_classic = true
+	config.board_weight_guard = false
+	var state := GameState.new(21, 8, config, {"mode": "classic", "first_round_spice_probability": 0.0})
+	for x in range(1, 8):
+		state.board.set_cell(x, 7, 1)
+	state.scoring.combo = config.high_combo_limit_threshold
+	state._fill_regular_tray()
+	_assert_equal(str(state.generation_diagnostics.get("tray_source", "")), "limit_high_combo", "高连击触发降级托盘")
+	_assert_equal(state.remaining_pieces.size(), 3, "降级托盘仍为三块")
+	_assert_true(int(state.generation_diagnostics.get("limiter_candidate_clear_lines", -1)) >= 0, "降级托盘记录最小可消线数")
+	for piece in state.remaining_pieces:
+		_assert_true(not state.board.get_legal_origins(piece).is_empty(), "降级托盘每块均有落点")
+	var disabled := GameRulesConfig.new()
+	disabled.competitor_classic = true
+	disabled.board_weight_guard = false
+	disabled.high_combo_limit_enabled = false
+	var plain := GameState.new(21, 8, disabled, {"mode": "classic", "first_round_spice_probability": 0.0})
+	plain.scoring.combo = disabled.high_combo_limit_threshold
+	plain._fill_regular_tray()
+	_assert_true(str(plain.generation_diagnostics.get("tray_source", "")) != "limit_high_combo", "关闭后不触发降级托盘")
+
+	var refresh := GameState.new(22, 8, config, {"mode": "classic", "first_round_spice_probability": 0.0})
+	var pattern := {"cells": [Vector2i(0, 7), Vector2i(1, 7)]}
+	for _index in range(config.refresh_score_repeat_rounds - 1):
+		refresh._record_clear_pattern(pattern)
+	_assert_true(not refresh._refresh_guard_pending, "重复次数不足时保持静默")
+	refresh._record_clear_pattern(pattern)
+	_assert_true(refresh._refresh_guard_pending, "相同消除组合达到阈值后待触发")
+	refresh._fill_regular_tray()
+	_assert_equal(str(refresh.generation_diagnostics.get("tray_source", "")), "stop_refresh_score", "终止刷分托盘来源标记")
+	_assert_true(not refresh._refresh_guard_pending, "终止刷分只强制一轮")
+	_assert_equal(refresh.refresh_guard_trays, 1, "终止刷分计数")
+	var reset := GameState.new(23, 8, config, {"mode": "classic", "first_round_spice_probability": 0.0})
+	for _index in range(3):
+		reset._record_clear_pattern(pattern)
+	reset._record_clear_pattern({"cells": [Vector2i(7, 0)]})
+	for _index in range(3):
+		reset._record_clear_pattern(pattern)
+	_assert_true(not reset._refresh_guard_pending, "消除组合变化后重新计数")
+
+
 func _run_dda_restore_tests() -> void:
 	var empty_board := BoardRules.new(8)
 	_assert_true(absf(BoardWeightHelper.compute(empty_board) - (-14.8)) < 0.01, "空盘重量 -14.8")

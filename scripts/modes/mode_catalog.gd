@@ -4,14 +4,15 @@ const L10n := preload("res://scripts/localization/game_locale.gd")
 const CollectionTemplates = preload("res://scripts/modes/collection_templates.gd")
 const CollectionTraySupplier = preload("res://scripts/rules/collection_tray_supplier.gd")
 const LevelTable = preload("res://scripts/modes/adventure_level_table.gd")
+const ChapterProgression = preload("res://scripts/modes/chapter_progression.gd")
 const ClassicGuide = preload("res://scripts/rules/classic_guide.gd")
 const FREE := "free"
 const CLASSIC := "classic"
 const ADVENTURE := "adventure"
 const MAX_LEVELS := LevelTable.LEVEL_COUNT
 const SETUP_ATTEMPTS := 8
-const TARGET_KINDS := ["blue_diamond", "gold_gem", "yellow_star", "red_star"]
-const TARGET_NAMES := {"blue_diamond": "蓝色宝石", "gold_gem": "金色宝石", "yellow_star": "黄星", "red_star": "红星"}
+const TARGET_KINDS := ["blue_diamond", "gold_gem", "yellow_star", "red_star", "purple_gem"]
+const TARGET_NAMES := {"blue_diamond": "蓝色宝石", "gold_gem": "金色宝石", "yellow_star": "黄星", "red_star": "红星", "purple_gem": "紫色宝石"}
 
 static func display_name(mode: String) -> String:
 	match mode:
@@ -135,12 +136,19 @@ static func level_setup(level_id: int, total_levels: int, config: GameRulesConfi
 	var difficulty := base_difficulty * (1.0 - assistance)
 	var level_seed := int(row["seed"])
 	var result: Dictionary
-	if current <= 2:
-		var requested := roundi(float(row["initial_fill"]) * _board_scale(base))
-		result = _initial_setup(level_seed, base, requested, difficulty)
-		result["target_cells"] = []
+	var score_level := str(row["objective_type"]) == "score"
+	if score_level:
+		if row.has("map"):
+			result = _fixed_score_setup(level_seed, base, row)
+		else:
+			var requested := roundi(float(row["initial_fill"]) * _board_scale(base))
+			result = _initial_setup(level_seed, base, requested, difficulty)
+			result["target_cells"] = []
 	else:
-		result = _collection_setup(level_seed, collection_rules(base), current, objective, row, difficulty, assistance)
+		if row.has("map"):
+			result = _fixed_collection_setup(level_seed, collection_rules(base), current, objective, row, difficulty, assistance)
+		else:
+			result = _collection_setup(level_seed, collection_rules(base), current, objective, row, difficulty, assistance)
 	for field in objective:
 		result[field] = objective[field]
 	result["mode"] = ADVENTURE
@@ -223,12 +231,21 @@ static func collection_rules(base: GameRulesConfig) -> GameRulesConfig:
 	return rules
 
 static func reload_level_config() -> PackedStringArray:
-	return LevelTable.reload_table()
+	LevelTable.reload_table()
+	if ChapterProgression.active() and not ChapterProgression.reload_data().is_empty():
+		return ChapterProgression.errors()
+	return PackedStringArray() if ChapterProgression.active() else LevelTable.errors()
 
 static func level_config_errors() -> PackedStringArray:
+	if ChapterProgression.active() and not ChapterProgression.errors().is_empty():
+		return ChapterProgression.errors()
 	return LevelTable.errors()
 
 static func level_config(level_id: int) -> Dictionary:
+	if ChapterProgression.active():
+		var chapter := ChapterProgression.level(level_id)
+		if not chapter.is_empty():
+			return chapter
 	return LevelTable.level(level_id)
 
 static func target_score_for_level(level_id: int, total_levels: int = MAX_LEVELS) -> int:
@@ -247,7 +264,7 @@ static func objective_config(level_id: int, total_levels: int = MAX_LEVELS) -> D
 	var descriptions := PackedStringArray()
 	var kinds: Array[String] = []
 	for kind: String in TARGET_KINDS:
-		var amount := int(row[kind])
+		var amount := int(row.get(kind, 0))
 		if amount > 0:
 			counts[kind] = amount
 			total += amount
@@ -348,6 +365,84 @@ static func _collection_setup(seed: int, rules: GameRulesConfig, level_id: int, 
 		"initial_solution": supplied["solution"], "target_cells": targets,
 		"initial_diagnostics": diagnostics, "template_id": template["template_id"],
 		"template_name": template["template_name"],
+	}
+
+## Fixed chapter boards come from the restored competitor level table. Every
+## cell value 1-7 is an occupied color block; 100+ marks an embedded collectible.
+static func _fixed_board_cells(map: Array, collect_kinds: Dictionary, rules: GameRulesConfig, targets: Dictionary) -> Array:
+	var cells: Array = []
+	var size := rules.board_size
+	for index in range(mini(map.size(), size * size)):
+		var value := int(map[index])
+		var x := index % size
+		var y := int(floor(float(index) / float(size)))
+		if value >= 100:
+			cells.append({"x": x, "y": y, "color": posmod(value - 101, 7)})
+			var kind := str(collect_kinds.get(str(value), ""))
+			if not kind.is_empty():
+				targets[Vector2i(x, y)] = kind
+		elif value >= 1:
+			cells.append({"x": x, "y": y, "color": mini(value, 7) - 1})
+	return cells
+
+static func _fixed_score_setup(seed: int, rules: GameRulesConfig, row: Dictionary) -> Dictionary:
+	if rules.shape_pool.is_empty():
+		return _invalid_setup(seed, 0, "invalid_shape_pool")
+	var targets: Dictionary = {}
+	var cells := _fixed_board_cells(row.get("map", []), row.get("collect_kinds", {}), rules, targets)
+	return {
+		"initial_cells": cells, "initial_pieces": [], "initial_solution": [],
+		"target_cells": [],
+		"mode": ADVENTURE, "opening_assist_initial": false,
+		"level_seed": seed, "difficulty_ratio": 0.0,
+		"candidate_samples": 1, "solution_count_cap": 8,
+		"template_id": "fixed", "template_name": "章节固定盘",
+		"initial_diagnostics": {
+			"seed": seed, "reason": "chapter_fixed_score", "chapter_level": true,
+			"board_cells": cells.size(), "solution_certified": false,
+			"requested_occupied": cells.size(), "initial_occupied": cells.size(),
+		},
+	}
+
+static func _fixed_collection_setup(seed: int, rules: GameRulesConfig, level_id: int, objective: Dictionary, row: Dictionary, difficulty: float, assistance: float) -> Dictionary:
+	if rules.shape_pool.is_empty():
+		return _invalid_setup(seed, 0, "invalid_shape_pool")
+	var targets: Dictionary = {}
+	var cells := _fixed_board_cells(row.get("map", []), row.get("collect_kinds", {}), rules, targets)
+	var board := BoardRules.new(rules.board_size)
+	for entry: Dictionary in cells:
+		board.set_cell(int(entry["x"]), int(entry["y"]), int(entry["color"]))
+	var generator := RoundGenerator.new(seed, rules)
+	var supplier := CollectionTraySupplier.new(
+		rules, seed, difficulty, assistance,
+		str(row.get("shape_profile", "mixed")), float(row.get("randomness", 50.0)),
+		int(row.get("marker_rounds", 10)), false
+	)
+	var remaining: Dictionary = objective["target_counts"].duplicate()
+	var supplied: Dictionary = supplier.build(board, remaining, generator, targets)
+	var diagnostics: Dictionary = supplied["diagnostics"].duplicate(true)
+	diagnostics["seed"] = seed
+	diagnostics["reason"] = "chapter_fixed_collect"
+	diagnostics["chapter_level"] = true
+	diagnostics["chapter_level_id"] = level_id
+	diagnostics["board_cells"] = cells.size()
+	diagnostics["fixed_target_cells"] = targets.size()
+	diagnostics["requested_occupied"] = cells.size()
+	diagnostics["initial_occupied"] = cells.size()
+	diagnostics["requested_initial_markers"] = targets.size()
+	diagnostics["initial_markers"] = targets.size()
+	diagnostics["requested_extra_blocks"] = 0
+	diagnostics["extra_blocks"] = 0
+	diagnostics["requested_near_win_lines"] = 0
+	diagnostics["near_win_lines"] = 0
+	diagnostics["extra_blocks_downgraded"] = false
+	diagnostics["collect_efficiency"] = float(row.get("collect_efficiency", 1.0))
+	diagnostics["level_param"] = str(row.get("level_param", ""))
+	return {
+		"initial_cells": cells, "initial_pieces": supplied["pieces"],
+		"initial_solution": supplied["solution"], "target_cells": targets,
+		"initial_diagnostics": diagnostics,
+		"template_id": "fixed", "template_name": "章节固定盘",
 	}
 
 ## Initial markers mirror the uneven quota split, so a two-target level does

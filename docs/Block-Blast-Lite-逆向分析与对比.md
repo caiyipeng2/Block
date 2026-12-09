@@ -336,3 +336,28 @@
 1. 章节 JSON（NoTheme96Config / LevelConfigGameL49/61）——需在真机进入章节 UI 后再 dump 堆内存。
 2. 高连击压制（LimitHighComboTrait 的 22 stateless + downgrade 参数实现不在已提取 bundle 内）、反刷分（TerminateRefreshScore 触发条件为连续 4–10 轮重复同一组块，随机池下几乎不触发）——暂不复刻。
 3. UCB 池过滤依赖服务端 ban_list；PeakDistribution 为 Beta 随机 5 算法权重调度，置信度低——不复刻。
+
+## 13. HEK 资源解密与章节/守卫复刻（2026-12-09）
+
+### 13.1 HEK 容器破解
+
+- 所有资源（`main.js`、热更 JS、PNG、PKM、JSON、图集、DragonBones）文件头为 `HEK:` + 4 字节类型标记（`01 00 01 02` 代码 / `03 00 01 02` 资源），其后为 **16 字符循环 XOR 密钥 `65485d8a-8161-4c`** 加密。密钥由 PNG 已知明文（`89 50 4E 47…`）与前 16 字节 IHDR 结构反推、再经 480 张 PNG 的 IEND 尾与 JSON/gzip 校验确认。
+- 解开后：PNG 为标准带调色板 PNG；JSON/图集/骨骼常为 gzip 流（`1f 8b`）；PKM 为标准 `PKM 10`；OGG 原本明文。`assets/assets/resources/config.*.json` 是 Cocos 资源索引，把 UUID 解压后可在 `import/` 找到章节、关卡、Trait、皮肤与 DragonBones 资源。
+- 代码文件（type 01）在 XOR 之外还有一层 XXTEA/脚本加密，密钥在受壳保护的 `libcocos2djs.so` 内；静态未破解。玩法所需配置均已在 type 03 资源中取得，未继续攻壳。
+
+### 13.2 章节与关卡还原
+
+- `configs/chapterCfg/NoTheme96Config`：13×11 旅行地图，非 `-1` 节点恰为 96 个（3/4/1/8 四类节点），对应 96 关主线。
+- `LevelConfigGameL49` / `LevelConfigGameL61`：均为 96 关；**地图完全相同**，仅收集目标总量不同（L61 更高），另有 5 处 `levelParam` 差异。每关含 `Map(8×8)`、`Condition(score_to_win|collect)`、`RequiredCollections`（101–106 六种收集键）与 `weightMin/Max`、`collectDense/Efficiency`。
+- 已把两张表转为 `data/chapter_levels.json` 接入闯关；收集键按“每关实际需要的键位”映射到五类目标，地图 `100+` 格同时作为预置收集物与彩色块。第七节所述“需真机 dump 章节 JSON”待办由此关闭。
+
+### 13.3 高连击与反刷分
+
+- `libtask.so` 明文模板确认：`限制高combo算法` = statelessId 57（块池 2–42、选块层 57）；`终止刷分` = statelessId 8（块池 7–42、位置层“随机无死亡” replaceCount 3）。
+- Trait 参数在服务端下发（本机会话中 `LimitHighComboTrait` / `TerminateRefreshScoreTrait` 均为 `undefined`，未启用）；字段结构来自 V8 属性表与 `TraitSafePropsMap`：`statelessId/blockGroup/useRatio` 与 `statelessIdDowngrade/blockGroupDowngrade/statelessIdDowngradeType`，反刷分为 `consecutiveRound/latestRound`。
+- 项目以参数化守卫复刻：高连击（默认 13）与重复消除组合（默认连续 6 次）触发“最小可消线”降级托盘；阈值/开关均可在 `GameRulesConfig` 调整。
+
+### 13.4 美术与特效
+
+- PNG/PKM/DragonBones 明文可批量解出；例如 `ComboButterflyBorderEffectTrait` 的 `gameplay_combo_vfx` 为 30fps、51 帧（1.7 秒）骨骼动画，蝶翼含粉/绿/紫骨。
+- 按既定合规口径**未把竞品贴图/音频写入项目**；已落地的是参数级还原：连击蝴蝶延长到 1.7 秒并采用金/绿/粉/紫四色轮换。后续如需自有美术，可用解密结果作配色/时序参考重新绘制。

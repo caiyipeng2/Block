@@ -439,6 +439,7 @@ func _move_feedback_context(result: Dictionary, clear_appearance: Dictionary, ta
 				"red_star": gameplay_ui.objective_target("red_star"),
 				"gold_gem": gameplay_ui.objective_target("gold_gem"),
 				"yellow_star": gameplay_ui.objective_target("yellow_star"),
+				"purple_gem": gameplay_ui.objective_target("purple_gem"),
 			},
 			"final_block": game.is_level_complete(),
 			"score_flight_enabled": false,
@@ -697,7 +698,7 @@ func _apply_level_config_error_dialog() -> void:
 	var details := _level_config_error_details
 	if _level_config_error_kind == "setup":
 		details = L10n.t("第 %d 关初始配置无法用于当前棋盘：%s") % [_level_config_error_level, _localized_setup_reason(_level_config_error_reason)]
-	level_config_dialog.dialog_text = L10n.t("闯关配置未生效：\n\n%s\n\n请修正 config/adventure_levels.csv 后重新进入选关页。") % details
+	level_config_dialog.dialog_text = L10n.t("闯关配置未生效：\n\n%s\n\n请修正关卡数据文件后重新进入选关页。") % details
 	_refresh_controls()
 	var width := mini(720, maxi(260, int(size.x) - 48))
 	level_config_dialog.min_size = Vector2i(width, 200)

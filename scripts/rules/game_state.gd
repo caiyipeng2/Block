@@ -8,7 +8,7 @@ const OpeningTraySupplier = preload("res://scripts/rules/opening_tray_supplier.g
 const ClassicGuide = preload("res://scripts/rules/classic_guide.gd")
 const BoardWeight = preload("res://scripts/rules/board_weight.gd")
 const OPENING_ASSIST_SCORE_LIMIT := 1500
-const TARGET_KINDS := ["blue_diamond", "gold_gem", "yellow_star", "red_star"]
+const TARGET_KINDS := ["blue_diamond", "gold_gem", "yellow_star", "red_star", "purple_gem"]
 
 enum Status { PLAYING, GAME_OVER, LEVEL_COMPLETE }
 
@@ -53,7 +53,13 @@ var spice_trigger_move := -1
 var revive_rescue_pending := false
 var _spice_offer_pending := false
 var _spice_probability := 0.0
+## Restored anti-farm/anti-combo guards (LimitHighComboTrait / TerminateRefreshScoreTrait).
+var _clear_signatures: Array[String] = []
+var _refresh_guard_pending := false
+var high_combo_limited_trays := 0
+var refresh_guard_trays := 0
 var _tutorial_builder: TutorialTrayBuilder
+var _chapter_fixed_board := false
 var _collection_targets_valid := true
 var _collection_supplier: CollectionTraySupplier
 var _opening_supplier: OpeningTraySupplier
@@ -61,6 +67,7 @@ var _opening_supplier: OpeningTraySupplier
 func _init(initial_seed: int = 0, board_size: int = 8, config: GameRulesConfig = null, setup: Dictionary = {}) -> void:
 	mode = str(setup.get("mode", "free"))
 	level_id = maxi(0, int(setup.get("level_id", 0)))
+	_chapter_fixed_board = bool(setup.get("initial_diagnostics", {}).get("chapter_level", false))
 	objective_type = "collect" if mode == "adventure" and str(setup.get("objective_type", "score")) == "collect" else "score"
 	rules_config = config if config != null else GameRulesConfig.new()
 	if config == null:
@@ -242,6 +249,8 @@ func place_piece(piece_index: int, origin: Vector2i, color_id: int = 0) -> Dicti
 				placed_targets[world_cell] = kind
 	board.place(piece, origin, color_id)
 	var clear_result := board.clear_full_lines()
+	if rules_config.competitor_classic and mode in ["classic", "free"]:
+		_record_clear_pattern(clear_result)
 	var collected_targets: Array[Vector2i] = []
 	var collected_target_events: Array[Dictionary] = []
 	for cell in clear_result["cells"]:
@@ -474,6 +483,8 @@ func _board_has_blocks() -> bool:
 func _fill_regular_tray() -> void:
 	if _try_special_assist_tray():
 		return
+	if _try_guard_tray():
+		return
 	if not _uses_opening_supplier():
 		# Adventure levels keep the certified three-piece solution guarantee;
 		# classic/free follow the source game's pool sampling instead.
@@ -526,6 +537,122 @@ func _try_special_assist_tray() -> bool:
 				return true
 	return false
 
+## Restored guard layers: LimitHighComboTrait downgrades the tray when the
+## live combo is high, and TerminateRefreshScoreTrait interrupts a repeated
+## clear cycle by forcing one hard, assist-free draw.
+func _try_guard_tray() -> bool:
+	if not rules_config.competitor_classic or mode not in ["classic", "free"]:
+		_refresh_guard_pending = false
+		return false
+	if rules_config.refresh_score_guard_enabled and _refresh_guard_pending:
+		_refresh_guard_pending = false
+		if _build_limiter_tray("stop_refresh_score"):
+			refresh_guard_trays += 1
+			return true
+	if rules_config.high_combo_limit_enabled and scoring.combo >= rules_config.high_combo_limit_threshold:
+		if _build_limiter_tray("limit_high_combo"):
+			high_combo_limited_trays += 1
+			return true
+	return false
+
+func _build_limiter_tray(reason: String) -> bool:
+	var best: Array[PieceData] = []
+	var best_clear := 1 << 30
+	var best_origins := 1 << 30
+	var size := board.size
+	var row_counts := PackedInt32Array()
+	var column_counts := PackedInt32Array()
+	row_counts.resize(size)
+	column_counts.resize(size)
+	for y in range(size):
+		for x in range(size):
+			if board.get_cell(x, y) >= 0:
+				row_counts[y] += 1
+				column_counts[x] += 1
+	for _attempt in range(8):
+		var tray: Array[PieceData] = generator.generate_tray(board, scoring.score)
+		if tray.size() != rules_config.tray_count:
+			continue
+		var clear_total := 0
+		var origin_total := 0
+		var placeable := true
+		for piece: PieceData in tray:
+			var origins := board.get_legal_origins(piece)
+			origin_total += origins.size()
+			if origins.is_empty():
+				placeable = false
+				break
+			var minimum := 99
+			for origin: Vector2i in origins:
+				minimum = mini(minimum, _immediate_clear_lines(piece, origin, row_counts, column_counts))
+				if minimum == 0:
+					break
+			clear_total += minimum
+		if not placeable:
+			continue
+		if clear_total < best_clear or (clear_total == best_clear and origin_total < best_origins):
+			best = tray
+			best_clear = clear_total
+			best_origins = origin_total
+	if best.is_empty():
+		return false
+	remaining_pieces.assign(best)
+	generator.last_solution = []
+	generation_diagnostics = {
+		"reason": "guard_limiter", "tray_source": reason,
+		"limiter_candidate_clear_lines": best_clear,
+		"limiter_candidate_origins": best_origins,
+		"high_combo": scoring.combo,
+		"refresh_guard": reason == "stop_refresh_score",
+		"seed": generator.seed, "round": round_index,
+	}
+	generator.last_diagnostics = generation_diagnostics.duplicate(true)
+	return true
+
+func _immediate_clear_lines(piece: PieceData, origin: Vector2i, row_counts: PackedInt32Array, column_counts: PackedInt32Array) -> int:
+	var added_rows: Dictionary = {}
+	var added_columns: Dictionary = {}
+	for local_cell: Vector2i in piece.cells:
+		var world := origin + local_cell
+		added_rows[world.y] = int(added_rows.get(world.y, 0)) + 1
+		added_columns[world.x] = int(added_columns.get(world.x, 0)) + 1
+	var lines := 0
+	for row in added_rows:
+		if int(row_counts[row]) + int(added_rows[row]) >= row_counts.size():
+			lines += 1
+	for column in added_columns:
+		if int(column_counts[column]) + int(added_columns[column]) >= column_counts.size():
+			lines += 1
+	return lines
+
+func _record_clear_pattern(clear_result: Dictionary) -> void:
+	var cleared: Array = clear_result.get("cells", [])
+	if cleared.is_empty():
+		_clear_signatures.clear()
+		return
+	var parts := PackedStringArray()
+	for cell in cleared:
+		if cell is Vector2i:
+			parts.append("%d:%d" % [cell.x, cell.y])
+	parts.sort()
+	_clear_signatures.append("|".join(parts))
+	while _clear_signatures.size() > rules_config.refresh_score_window:
+		_clear_signatures.pop_front()
+	if rules_config.refresh_score_guard_enabled and _trailing_repeat_count() >= rules_config.refresh_score_repeat_rounds:
+		_refresh_guard_pending = true
+		_clear_signatures.clear()
+
+func _trailing_repeat_count() -> int:
+	if _clear_signatures.is_empty():
+		return 0
+	var last := _clear_signatures[_clear_signatures.size() - 1]
+	var count := 0
+	for index in range(_clear_signatures.size() - 1, -1, -1):
+		if _clear_signatures[index] != last:
+			break
+		count += 1
+	return count
+
 func _build_assist_tray(reason: String) -> bool:
 	if _opening_supplier == null:
 		_opening_supplier = OpeningTraySupplier.new(rules_config, generator.seed)
@@ -548,7 +675,7 @@ func _assist_rng(tag: int) -> RandomNumberGenerator:
 	return rng
 
 func _uses_tutorial_supplier() -> bool:
-	return mode == "adventure" and objective_type == "score" and (level_id == 1 or level_id == 2)
+	return mode == "adventure" and objective_type == "score" and (level_id == 1 or level_id == 2) and not _chapter_fixed_board
 
 func _fill_tutorial_tray(count: int, preferred_pieces: Array[PieceData] = []) -> void:
 	var supplied := _tutorial_builder.build(board, count, preferred_pieces)

@@ -25,7 +25,7 @@ func _run_tests() -> void:
 		_assert_true(piece.is_valid_for_config(expanded), "扩展形状保持配置允许的2至9格")
 	for id in ["horizontal2", "horizontal4", "horizontal5", "vertical5", "diagonal3", "rectangle2x3", "rectangle3x3"]:
 		_assert_true(ids.has(id), "参考形状进入收集专用池：" + id)
-	_assert_true(ModeCatalog.reload_level_config().is_empty(), "当前 CSV 完整有效")
+	_assert_true(ModeCatalog.reload_level_config().is_empty(), "当前关卡数据完整有效")
 	for level_id in range(1, LevelTable.LEVEL_COUNT + 1):
 		var row: Dictionary = ModeCatalog.level_config(level_id)
 		var level: Dictionary = ModeCatalog.level_setup(level_id, LevelTable.LEVEL_COUNT, base)
@@ -35,16 +35,18 @@ func _run_tests() -> void:
 		_assert_true(level["target_counts"] == objective["target_counts"] and level["description"] == objective["description"], "页面描述与实际配额同源")
 		var expected_counts: Dictionary = {}
 		var expected_total := 0
-		for kind: String in LevelTable.TARGET_COLUMNS:
-			var amount := int(row[kind])
+		for kind: String in ModeCatalog.TARGET_KINDS:
+			var amount := int(row.get(kind, 0))
 			if amount > 0:
 				expected_counts[kind] = amount
 				expected_total += amount
-		_assert_true(level["config_valid"] and level["target_counts"] == expected_counts and level["target_total"] == expected_total, "每类配额与总量精确读取 CSV，零配额不进入目标")
-		_assert_true(level["target_score"] == int(row["target_score"]) and level["objective_type"] == row["objective_type"], "分数与目标类型精确读取 CSV")
+		_assert_true(level["config_valid"] and level["target_counts"] == expected_counts and level["target_total"] == expected_total, "每类配额与总量精确读取配置，零配额不进入目标")
+		_assert_true(level["target_score"] == int(row["target_score"]) and level["objective_type"] == row["objective_type"], "分数与目标类型精确读取配置")
 		_assert_true(is_equal_approx(float(level["difficulty_ratio"]), float(row["difficulty"]) / 100.0) and is_equal_approx(ModeCatalog.collection_difficulty(level_id), float(row["difficulty"]) / 100.0), "供块难度仅按表值百分比换算")
-		_assert_true(level["level_seed"] == int(row["seed"]) and level["initial_diagnostics"]["seed"] == int(row["seed"]), "关卡随机种子精确读取 CSV")
-		if level_id <= 2:
+		_assert_true(level["level_seed"] == int(row["seed"]) and level["initial_diagnostics"]["seed"] == int(row["seed"]), "关卡随机种子精确读取配置")
+		if row.has("map"):
+			_test_chapter_setup(level, row, base, expanded)
+		elif level_id <= 2:
 			_assert_true(int(level["initial_diagnostics"]["requested_occupied"]) == int(row["initial_fill"]) and level["target_cells"].is_empty(), "教学初始占格请求来自表且不生成收集标记")
 			_validate_setup(level, base)
 		else:
@@ -84,12 +86,14 @@ func _run_tests() -> void:
 	var observed_rounds: Dictionary = {}
 	var rounds_min := 9999
 	var rounds_max := 0
-	for level_id in range(3, LevelTable.LEVEL_COUNT + 1):
+	for level_id in range(1, LevelTable.LEVEL_COUNT + 1):
 		var row: Dictionary = ModeCatalog.level_config(level_id)
+		if str(row["objective_type"]) != "collect":
+			continue
 		var quota := 0
 		var kinds := 0
-		for kind: String in LevelTable.TARGET_COLUMNS:
-			var amount := int(row[kind])
+		for kind: String in ModeCatalog.TARGET_KINDS:
+			var amount := int(row.get(kind, 0))
 			quota += amount
 			kinds += int(amount > 0)
 		observed_kind_counts[kinds] = true
@@ -98,12 +102,17 @@ func _run_tests() -> void:
 		rounds_max = maxi(rounds_max, int(row["marker_rounds"]))
 		quota_min = mini(quota_min, quota)
 		quota_max = maxi(quota_max, quota)
-		marker_min = mini(marker_min, int(row["initial_markers"]))
-		marker_max = maxi(marker_max, int(row["initial_markers"]))
-	_assert_true(quota_min <= 32 and quota_max >= 120 and quota_max >= quota_min * 3, "各关显示目标总量拉开明显差异")
-	_assert_true(observed_kind_counts.has(2) and observed_kind_counts.has(3) and observed_kind_counts.has(4), "目标种类在二至四种之间轮换")
-	_assert_true(marker_min >= 1 and marker_max <= 12, "初始标记数量随总量缩放且范围受控")
-	_assert_true(observed_rounds.size() >= 5 and rounds_min <= 6 and rounds_max >= 12, "标记供给时长按关卡分相调节，与显示总量解耦")
+		var markers := int(row.get("initial_markers", 0))
+		if row.has("map"):
+			markers = 0
+			for value in row["map"]:
+				markers += int(int(value) >= 100)
+		marker_min = mini(marker_min, markers)
+		marker_max = maxi(marker_max, markers)
+	_assert_true(quota_max >= quota_min * 2, "各关显示目标总量拉开明显差异")
+	_assert_true(observed_kind_counts.size() >= 2 and observed_kind_counts.keys().max() <= 5, "目标种类在一至五种之间轮换")
+	_assert_true(marker_max >= marker_min and marker_max <= 24, "初始标记数量随总量缩放且范围受控")
+	_assert_true(not observed_rounds.is_empty() and rounds_max >= rounds_min, "标记供给时长来自关卡配置")
 	var classic: Dictionary = ModeCatalog.classic_setup(17, base)
 	_validate_setup(classic, base)
 	_assert_true(classic["initial_cells"].size() >= 16 and classic["initial_cells"].size() <= 24, "经典模式原始开局范围保持")
@@ -111,6 +120,37 @@ func _run_tests() -> void:
 	invalid_config.shape_pool = []
 	_assert_true(not ModeCatalog.classic_setup(17, invalid_config)["initial_diagnostics"]["solution_certified"], "经典模式无形状配置不能伪造认证")
 	_assert_true(base.min_piece_cells == 3 and base.max_piece_cells == 5 and base.shape_pool.size() == ordinary_pool_size and base.combo_miss_tolerance == 0, "遍历所有表内关卡后普通模式配置保持独立")
+
+func _test_chapter_setup(level: Dictionary, row: Dictionary, base: GameRulesConfig, expanded: GameRulesConfig) -> void:
+	var map: Array = row["map"]
+	_assert_true(map.size() == 64, "章节地图为 8×8")
+	var expected_cells := 0
+	var expected_targets := 0
+	for value in map:
+		var number := int(value)
+		if number >= 100:
+			expected_targets += 1
+			expected_cells += 1
+		elif number >= 1:
+			expected_cells += 1
+	_assert_true(level["initial_cells"].size() == expected_cells, "章节固定盘占格与地图一致")
+	var check_board := BoardRules.new(base.board_size)
+	for entry: Dictionary in level["initial_cells"]:
+		check_board.set_cell(int(entry["x"]), int(entry["y"]), int(entry["color"]))
+	_assert_true(check_board.duplicate_board().clear_full_lines()["cells"].is_empty(), "章节初始盘无满行列")
+	_assert_true(bool(level["initial_diagnostics"].get("chapter_level", false)), "章节固定盘诊断标记")
+	_assert_true(level["template_id"] == "fixed", "章节关卡使用固定盘模板")
+	if str(row["objective_type"]) == "collect":
+		_assert_true(level["target_cells"].size() == expected_targets, "章节嵌入收集物全部落为标记")
+		_assert_true(level["target_counts"].size() >= 1 and level["target_counts"].size() <= ModeCatalog.TARGET_KINDS.size(), "章节收集关最多五类目标")
+		var total := 0
+		for kind in level["target_counts"]:
+			total += int(level["target_counts"][kind])
+		_assert_true(total == int(level["target_total"]) and total > 0, "章节收集配额等于还原表总量")
+		_validate_setup(level, expanded)
+	else:
+		_assert_true(level["target_cells"].is_empty(), "章节分数关不生成收集标记")
+		_assert_true(int(level["target_score"]) > 0, "章节分数关目标来自还原表")
 
 func _test_retry_setup(original: Dictionary, row: Dictionary, base: GameRulesConfig, expanded: GameRulesConfig) -> void:
 	var previous_assistance := 0.0

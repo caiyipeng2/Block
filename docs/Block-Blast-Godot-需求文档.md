@@ -864,3 +864,16 @@ Godot无界面导入退出0、无错误，实际前景纹理及嵌入原图字�
 复活规则：每局首次 `GAME_OVER` 后自动尝试一次插屏；广告成功展示并关闭后，清除最多 8 个非目标标记的已占格，保留目标标记、分数、目标进度和关卡进度；若托盘为空或无合法落点，则重新生成带可解性认证的托盘；每局一次，第二次失败不再弹广告。广告期间暂停游戏和音乐，关闭后恢复。
 
 客户端接入 Poing Studios AdMob v5.1.0（MIT、GMA Next-Gen 1.4.0、UMP 3.1.0），固定 Android 4.7.2 原生模板；默认使用 Google 测试 App ID/插屏 ID，正式 App ID、插屏 ID、UMP 消息、隐私政策与 app-ads.txt 由用户提供。Android APK/AAB 都改为 Gradle 构建，正式 AAB 检测到测试广告或空正式 ID 时拒绝导出。目标受众、Data safety、内容分级、广告声明、商店资料和 12 人×14 天封闭测试由用户在 Play Console 完成。详见 `docs/Block-Blast-Godot-GooglePlay发布与广告接入.md`。
+
+## 58. 章节数据、反刷分与高连击守卫还原（2026-12-09）
+
+本轮完成 Block Blast Lite 1.1.5 资源加密（`HEK:`）的离线还原，并从 `assets/assets/resources` 中解出 `NoTheme96Config` 与 `LevelConfigGameL49/L61` 两张 96 关表。闯关模式默认改用 `data/chapter_levels.json` 的 `l61` 目标表：96 关、8×8 固定盘，`1–7` 为预置彩色块、`100+` 为嵌入收集物；收集目标按每关实际使用的键位映射到五类图标（蓝/金/黄/红/紫），配额来自 `RequiredCollections`。`l49`（更低的收集目标）保留在同一文件中，`scripts/modes/chapter_progression.gd` 的 `SOURCE` 可切换；设 `ENABLED=false` 则完整回退到原 `config/adventure_levels.csv` 调优曲线，保留原行为。
+
+- 固定盘首托盘由 `CollectionTraySupplier` 生成；为避免整盘 DFS 在竞品地图上爆炸，新增 `allow_solver_fallback=false` 路径，只在可消友好搜索失败时改用轻量发牌兜底。72 个收集关全部一次认证成功，96 关构造总耗时约 1.2 秒。
+- 新增第五类收集图标 `purple_gem`（程序化绘制，不依赖新图集）；HUD、飞行光效、棋盘标记与存档目标校验同步支持一至五类。
+- 高连击守卫（LimitHighComboTrait / stateless 降级）：连击达到 `high_combo_limit_threshold`（默认 13）时，下一托盘在 8 组候选中选择「最佳落点可消线数最少」的一组，三块均保证有合法落点。
+- 反刷分守卫（TerminateRefreshScoreTrait）：连续 `refresh_score_repeat_rounds`（默认 6）次出现完全相同的消除格集合时，强制一轮降级托盘（`tray_source=stop_refresh_score`），消除模式变化即重新计数；窗口 `refresh_score_window` 默认 10。
+- 两项守卫只在竞品规则（经典/自由）启用，可分别在 `GameRulesConfig` 关闭；不改冒险/收集供块与计分。
+- 连击蝴蝶边框按竞品 `gameplay_combo_vfx` 骨骼动画参数延长到 1.7 秒（原 0.52 秒随消除节拍），蝶翼颜色改为金/绿/粉/紫四色轮换。
+
+验证：`tests/run_checks.py --suite all` 19 套全绿；规则套件新增高连击/反刷分用例。未启动 GUI 或真机，交互手感与章节界面由用户按 F5 验收。

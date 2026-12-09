@@ -27,7 +27,7 @@ const MIN_BUTTON_HEIGHT := 52.0
 const GOLD := Color("#ffd05a")
 const AQUA := Color("#73f8e4")
 const MUTED := Color("#aec3eb")
-const TARGET_KINDS := ["blue_diamond", "gold_gem", "yellow_star", "red_star"]
+const TARGET_KINDS := ["blue_diamond", "gold_gem", "yellow_star", "red_star", "purple_gem"]
 ## Victory timing and strength are presentation-only tuning values, in seconds.
 const VICTORY_SEQUENCE_DURATION := 2.80
 const VICTORY_GEM_START := 0.10

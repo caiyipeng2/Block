@@ -55,6 +55,10 @@
     "en": "Adventure configuration could not be loaded:\n\n%s\n\nFix config/adventure_levels.csv, then reopen the level selection screen.",
     "fr": "La configuration du mode Aventure n'a pas pu être chargée :\n\n%s\n\nCorrigez config/adventure_levels.csv, puis rouvrez la sélection des niveaux."
   },
+  "闯关配置未生效：\n\n%s\n\n请修正关卡数据文件后重新进入选关页。": {
+    "en": "Adventure configuration could not be loaded:\n\n%s\n\nFix the level data file, then reopen the level selection screen.",
+    "fr": "La configuration du mode Aventure n'a pas pu être chargée :\n\n%s\n\nCorrigez le fichier de données des niveaux, puis rouvrez la sélection des niveaux."
+  },
   "继续游戏": {
     "en": "Resume",
     "fr": "Reprendre"
@@ -342,6 +346,10 @@
   "红星": {
     "en": "Red star",
     "fr": "Étoile rouge"
+  },
+  "紫色宝石": {
+    "en": "Purple gem",
+    "fr": "Gemme violette"
   },
   "经典模式": {
     "en": "Classic",

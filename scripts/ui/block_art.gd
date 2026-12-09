@@ -180,6 +180,7 @@ static func target_name(kind: String = "red_star") -> String:
 		"blue_diamond": return "蓝色钻石"
 		"gold_gem": return "金色宝石"
 		"yellow_star": return "黄色星星"
+		"purple_gem": return "紫色宝石"
 	return "红星宝石"
 
 static func draw_target_tile(canvas: CanvasItem, rect: Rect2, opacity: float = 1.0, highlight: float = 0.0, kind: String = "red_star") -> void:
@@ -229,6 +230,10 @@ static func draw_target_tile(canvas: CanvasItem, rect: Rect2, opacity: float = 1
 static func draw_target_marker(canvas: CanvasItem, rect: Rect2, opacity: float = 1.0, glow: float = 1.0, kind: String = "red_star", embedded: bool = false) -> void:
 	if rect.size.x <= 4.0 or rect.size.y <= 4.0 or opacity <= 0.0:
 		return
+	var alpha := clampf(opacity, 0.0, 1.0)
+	if not TARGET_COLUMNS.has(kind):
+		_draw_purple_gem(canvas, rect, alpha, glow)
+		return
 	var side := minf(rect.size.x, rect.size.y)
 	var drawn_rect := Rect2(rect.get_center() - Vector2.ONE * side * 0.5, Vector2.ONE * side)
 	var column: int = TARGET_COLUMNS.get(kind, 0)
@@ -239,7 +244,34 @@ static func draw_target_marker(canvas: CanvasItem, rect: Rect2, opacity: float =
 	# Broad faces and the contact seam are rasterized together before shrinking,
 	# rather than independently aliasing dozens of subpixel triangles.
 	canvas.draw_texture_rect_region(TARGET_SYMBOLS, drawn_rect, source_rect,
-		Color(brightness, brightness, brightness, clampf(opacity, 0.0, 1.0)))
+		Color(brightness, brightness, brightness, alpha))
+
+## Fifth collectible (purple gem) has no atlas cell; draw it procedurally so the
+## restored six-key chapter tables keep five distinct categories on screen.
+static func _draw_purple_gem(canvas: CanvasItem, rect: Rect2, alpha: float, glow: float) -> void:
+	var side := minf(rect.size.x, rect.size.y)
+	if side <= 4.0:
+		canvas.draw_rect(rect, Color(0.71, 0.47, 1.0, alpha))
+		return
+	var center := rect.get_center()
+	var lit := clampf(glow, 0.0, 2.0) * 0.06
+	var top := center + Vector2(0.0, -side * 0.40)
+	var upper_left := center + Vector2(-side * 0.24, -side * 0.16)
+	var upper_right := center + Vector2(side * 0.24, -side * 0.16)
+	var left := center + Vector2(-side * 0.40, side * 0.04)
+	var right := center + Vector2(side * 0.40, side * 0.04)
+	var bottom := center + Vector2(0.0, side * 0.42)
+	var body := Color("#b072ff").lerp(Color.WHITE, lit)
+	var shade := Color("#7d3fd6").lerp(Color.WHITE, lit)
+	var deep := Color("#5e28ad").lerp(Color.WHITE, lit)
+	var light := Color("#e7d2ff").lerp(Color.WHITE, lit)
+	canvas.draw_colored_polygon(PackedVector2Array([top, upper_right, bottom, upper_left]), _alpha(body, alpha))
+	canvas.draw_colored_polygon(PackedVector2Array([upper_left, top, upper_right, left]), _alpha(light, alpha * 0.92))
+	canvas.draw_colored_polygon(PackedVector2Array([left, upper_left, bottom, center]), _alpha(shade, alpha * 0.88))
+	canvas.draw_colored_polygon(PackedVector2Array([upper_right, right, center, bottom]), _alpha(deep, alpha * 0.72))
+	canvas.draw_colored_polygon(PackedVector2Array([upper_left, upper_right, center]), _alpha(light, alpha * 0.55))
+	var glint := center + Vector2(-side * 0.10, -side * 0.13)
+	canvas.draw_colored_polygon(PackedVector2Array([glint + Vector2(0.0, -side * 0.07), glint + Vector2(side * 0.05, 0.0), glint + Vector2(0.0, side * 0.05), glint + Vector2(-side * 0.05, 0.0)]), _alpha(Color.WHITE, alpha * 0.78))
 
 static func _alpha(color: Color, opacity: float) -> Color:
 	return Color(color.r, color.g, color.b, opacity)

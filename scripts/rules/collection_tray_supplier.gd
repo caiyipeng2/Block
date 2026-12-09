@@ -17,8 +17,9 @@ var _configured_profile := "mixed"
 var _randomness := 50.0
 var _configured_randomness := 50.0
 var _rounds := TARGET_ROUNDS
+var _allow_solver_fallback := true
 
-func _init(config: GameRulesConfig, seed: int = 0, difficulty: float = 0.0, assist_strength: float = 0.0, profile: String = "mixed", randomness: float = 50.0, rounds: int = TARGET_ROUNDS) -> void:
+func _init(config: GameRulesConfig, seed: int = 0, difficulty: float = 0.0, assist_strength: float = 0.0, profile: String = "mixed", randomness: float = 50.0, rounds: int = TARGET_ROUNDS, allow_solver_fallback: bool = true) -> void:
 	_config = config
 	_rng.seed = seed
 	_difficulty = clampf(difficulty, 0.0, 1.0)
@@ -35,6 +36,7 @@ func _init(config: GameRulesConfig, seed: int = 0, difficulty: float = 0.0, assi
 	elif _assist_strength > 0.0 and _profile == "pressure":
 		_profile = "mixed"
 	_randomness = clampf(_randomness + 15.0 * _assist_strength, 0.0, 100.0)
+	_allow_solver_fallback = allow_solver_fallback
 	for definition in config.shape_pool:
 		var piece: PieceData = null
 		if definition is ShapeDefinition:
@@ -84,18 +86,27 @@ func build(board: BoardRules, remaining_counts: Dictionary, generator: RoundGene
 		if chosen.size() == _config.tray_count:
 			break
 	var fallback := chosen.size() != _config.tray_count
+	var lite_fallback := false
 	if fallback:
-		# Reuse the existing complete solver rather than declaring a fair board
-		# dead solely because the limited clear-friendly search ran out of tries.
-		chosen = generator.generate_solvable_round(board)
-		solution = generator.last_solution.duplicate(true)
+		if _allow_solver_fallback:
+			# Reuse the existing complete solver rather than declaring a fair board
+			# dead solely because the limited clear-friendly search ran out of tries.
+			chosen = generator.generate_solvable_round(board)
+			solution = generator.last_solution.duplicate(true)
+		else:
+			# Fixed competitor chapter boards can make a whole-tray DFS explode.
+			# Draw the lite pool instead; dead pieces are replaced inside the
+			# generator, matching the source game's bounded non-certified supply.
+			chosen = generator.generate_lite_round(board)
+			solution = []
+			lite_fallback = true
 	var decoration := decorate(chosen, remaining_counts)
 	_round += 1
 	return {
 		"pieces": chosen, "solution": solution,
 		"diagnostics": {
-			"reason": "collection_solver_fallback" if fallback else "collection_clear_friendly",
-			"solution_certified": chosen.size() == _config.tray_count,
+			"reason": "collection_lite_fallback" if lite_fallback else ("collection_solver_fallback" if fallback else "collection_clear_friendly"),
+			"solution_certified": chosen.size() == _config.tray_count and not lite_fallback,
 			"certification_scope": "current_tray", "whole_level_certified": false,
 			"difficulty_ratio": _difficulty, "clear_friendly": not fallback,
 			"effective_difficulty": _difficulty, "retry_assist_strength": _assist_strength,
@@ -105,6 +116,7 @@ func build(board: BoardRules, remaining_counts: Dictionary, generator: RoundGene
 			"marker_budget": int(decoration["marker_budget"]),
 			"marker_rounds_left": int(decoration["marker_rounds_left"]),
 			"attempts": attempts, "evaluated_origins": evaluated, "fallback_used": fallback,
+			"lite_fallback": lite_fallback,
 		},
 	}
 

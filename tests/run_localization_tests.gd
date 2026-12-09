@@ -155,7 +155,7 @@ func _test_error_localization(main) -> void:
 	_choose_language(main, "zh_CN")
 	main._show_level_config_error("fixture error")
 	await _settle()
-	var body_source := "闯关配置未生效：\n\n%s\n\n请修正 config/adventure_levels.csv 后重新进入选关页。"
+	var body_source := "闯关配置未生效：\n\n%s\n\n请修正关卡数据文件后重新进入选关页。"
 	for code: String in ["zh_CN", "en", "fr", "en", "zh_CN"]:
 		_choose_language(main, code)
 		await _settle()

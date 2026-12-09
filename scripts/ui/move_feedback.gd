@@ -20,6 +20,9 @@ const OUTLINE := Color("#182a71")
 const FLASH_DURATION := 0.06
 const SWEEP_DURATION := 0.10
 const ACCENT_DURATION := 0.52
+## Restored combo butterfly clip length: 51 frames at 30 fps in the source
+## gameplay_combo_vfx armature.
+const COMBO_BORDER_DURATION := 1.7
 const SCORE_FLIGHT_DURATION := 0.58
 const FINAL_LIFT_DURATION := 0.20
 const FINAL_HOLD_DURATION := 0.07
@@ -92,6 +95,8 @@ var _final_piece_lift := 0.0
 var _accent_progress := 0.0
 var _particles: Array[Dictionary] = []
 var _combo_border_power := 0.0
+var _combo_border_progress := 0.0
+var _combo_border_tween: Tween
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -316,6 +321,10 @@ func reset_move(preserve_praise: bool = false) -> void:
 	_sweep_progress = 0.0
 	_accent_progress = 0.0
 	_combo_border_power = 0.0
+	_combo_border_progress = 0.0
+	if is_instance_valid(_combo_border_tween):
+		_combo_border_tween.kill()
+	_combo_border_tween = null
 	_clear_started = false
 	_sweep_started = false
 	_dispersing = false
@@ -765,7 +774,7 @@ func _capture_target_context(context: Dictionary) -> void:
 		seen[coordinate] = true
 
 func _target_kind(value: Variant) -> String:
-	return str(value) if value is String and value in ["red_star", "gold_gem", "blue_diamond", "yellow_star"] else "red_star"
+	return str(value) if value is String and value in ["red_star", "gold_gem", "blue_diamond", "yellow_star", "purple_gem"] else "red_star"
 
 func _draw_clear_lines() -> void:
 	if not _clear_started or (_dispersing and _clear_band > 0.0):
@@ -842,17 +851,31 @@ func _start_combo_border() -> void:
 	if combo < 2 or line_count < 1 or _is_collection_presentation():
 		return
 	_combo_border_power = clampf(0.55 + float(combo - 2) * 0.12 + float(line_count - 1) * 0.10, 0.55, 1.35)
+	_combo_border_progress = 0.0
+	if is_instance_valid(_combo_border_tween):
+		_combo_border_tween.kill()
+	_combo_border_tween = create_tween()
+	_combo_border_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_combo_border_tween.tween_method(_set_combo_border_progress, 0.0, 1.0, COMBO_BORDER_DURATION)
 	praise_requested.emit(ClearPraise.tier_for(line_count, combo), combo, line_count)
 
+func _set_combo_border_progress(progress: float) -> void:
+	_combo_border_progress = progress
+	if progress >= 1.0:
+		_combo_border_power = 0.0
+	queue_redraw()
+
 func _draw_combo_border() -> void:
-	if _combo_border_power <= 0.0 or _accent_progress >= 1.0 or _cell_size <= 0.0:
+	if _combo_border_power <= 0.0 or _combo_border_progress >= 1.0 or _cell_size <= 0.0:
 		return
-	var fade := sin(clampf(_accent_progress, 0.0, 1.0) * PI)
+	# The restored clip holds its butterflies for most of the 1.7 s armature
+	# playback instead of piggybacking the 0.52 s clear accent.
+	var fade := clampf(minf(_combo_border_progress / 0.10, (1.0 - _combo_border_progress) / 0.22), 0.0, 1.0)
 	if fade <= 0.0:
 		return
 	var strength := _combo_border_power * fade
 	var rect := Rect2(_board_rect.position + _board_offset, _board_rect.size)
-	var time := _accent_progress * ACCENT_DURATION
+	var time := _combo_border_progress * COMBO_BORDER_DURATION
 	# Perimeter ribbon: two counter-traveling light bands hug the frame.
 	var band := _cell_size * 0.10
 	draw_rect(rect.grow(band * 0.4), Color(ClearPraise.GOLD.r, ClearPraise.GOLD.g, ClearPraise.GOLD.b, 0.22 * strength), false, maxf(1.5, band * 0.34))
@@ -864,7 +887,9 @@ func _draw_combo_border() -> void:
 		var point := _perimeter_point(rect.grow(band * (0.7 + 0.5 * float(index % 4))), phase)
 		var flap := 0.55 + 0.45 * sin(time * 9.0 + float(index) * 1.7)
 		var wing := band * (0.9 + 0.5 * flap)
-		var tint := ClearPraise.GOLD if index % 3 == 0 else (ClearPraise.AQUA if index % 3 == 1 else Color("#f3b6ff"))
+		# Source armature mixes pink, green and purple butterfly bones.
+		var tints: Array[Color] = [ClearPraise.GOLD, Color("#9df5a4"), Color("#ffb3d1"), Color("#cdb0ff")]
+		var tint: Color = tints[index % tints.size()]
 		var alpha := (0.55 + 0.45 * flap) * strength
 		for side: float in [-1.0, 1.0]:
 			var tip := point + Vector2(wing * side, -wing * 0.85)

@@ -37,6 +37,6 @@ func is_valid_for_config(config: GameRulesConfig) -> bool:
 			return false
 		seen[cell] = true
 	for cell in targets:
-		if not cell is Vector2i or not seen.has(cell) or not targets[cell] is String or not ["blue_diamond", "gold_gem", "yellow_star", "red_star"].has(targets[cell]):
+		if not cell is Vector2i or not seen.has(cell) or not targets[cell] is String or not ["blue_diamond", "gold_gem", "yellow_star", "red_star", "purple_gem"].has(targets[cell]):
 			return false
 	return not cells.is_empty()

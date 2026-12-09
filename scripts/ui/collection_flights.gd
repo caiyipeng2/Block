@@ -199,4 +199,5 @@ func _target_glow(kind: String) -> Color:
 	match kind:
 		"blue_diamond": return Color("#6cf7ff")
 		"gold_gem", "yellow_star": return Color("#ffdd5e")
+		"purple_gem": return Color("#c89bff")
 		_: return Color("#ff929f")

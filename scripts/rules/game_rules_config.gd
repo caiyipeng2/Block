@@ -51,6 +51,17 @@ extends Resource
 ## Free-cell count at or below which dead-piece replacements prefer small
 ## shapes (the source game's fallback block layer).
 @export_range(0, 64, 1) var danger_free_cells: int = 18
+## High combo limiter restored from LimitHighComboTrait: once the live combo
+## reaches the threshold, the next tray prefers shapes whose best placement
+## clears the fewest lines (the native statelessIdDowngrade behaviour).
+@export var high_combo_limit_enabled: bool = true
+@export_range(2, 30, 1) var high_combo_limit_threshold: int = 13
+## Anti-refresh guard restored from TerminateRefreshScoreTrait: the same clear
+## pattern repeated over this many consecutive clears forces one limiter tray
+## and suppresses further farming assists.
+@export var refresh_score_guard_enabled: bool = true
+@export_range(2, 12, 1) var refresh_score_repeat_rounds: int = 6
+@export_range(3, 24, 1) var refresh_score_window: int = 10
 ## Shapes the opening assist may use before opening_score_limit. Empty means
 ## the whole pool. Keeping this small preserves the bounded beam search.
 @export var opening_shape_ids: PackedStringArray = PackedStringArray(
