@@ -3,7 +3,7 @@
 - 分析日期：2026-12-07
 - 目标包：`Block Blast Lite v1.1.5 (versionCode 1150)`，开发者 HungryStudio，包名 `com.blockblast.lite`
 - 来源：Google Play 官方分片（base 102MB + arm64-v8a/en/xxhdpi/gamedatalib 四个 split，已通过 Play 匿名分发接口下载并校验 SHA1）
-- 本地取证目录（不入库）：`C:\Users\EDY\Downloads\bb_lite_unpack\`
+- 本地取证目录（不入库）：`E:\FunBlock Studio\block\work\reverse\bb_lite_unpack\`
 
 > 结论先行：这是 **Cocos Creator 2.4 原生工程**（非 Unity）。资源与脚本整体被自定义 `HEK` 格式加密，引擎库叠加商用加固壳，**静态解包引擎/贴图/主配表不可行**；但其发牌/难度算法库 `libtask.so` 未加壳未 strip，**绝大部分玩法数值与算法配置已完整还原**（126 份流水线模板、165 个算法组件、42 种块形状 ID 池、按分数/章节的难度触发条件）。美术/音频直接复制存在版权风险，建议以「参数与时序复刻」方式落地。
 
@@ -186,7 +186,7 @@
 
 ## 附录：取证文件索引（本机，不入库）
 
-- `C:\Users\EDY\Downloads\bb_lite_unpack\apks\`：Play 官方 base + splits
+- `E:\FunBlock Studio\block\work\reverse\bb_lite_unpack\apks\`：Play 官方 base + splits
 - `libtask_json\cfg_*.json`：126 份发牌流水线模板
 - `libtask_strings\`：算法库内嵌字符串片段
 - `ogg_out\`：47 个明文音频
